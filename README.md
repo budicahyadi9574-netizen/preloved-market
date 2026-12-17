@@ -1,0 +1,78 @@
+# PRELOVED MARKET — Supabase + GitHub Pages
+
+Marketplace barang bekas Indonesia untuk Budi. Slogan: **“Barang Tak Terpakai, Jadi Rezeki!”**
+Mulai lokal dari Serang/Banten, mobile-first, Bahasa Indonesia, putih/emerald/orange.
+
+Versi ini adalah aplikasi web statis untuk GitHub Pages dengan backend Supabase:
+
+- katalog publik, pencarian, dan filter kategori;
+- detail barang dengan kotak **“Keadaan barang dari penjual”**;
+- daftar, masuk, lupa kata sandi, dan profil;
+- jual/edit/hapus barang milik sendiri, unggah foto ke Supabase Storage;
+- keadaan barang wajib: kondisi, lama pemakaian, deskripsi keadaan, minus/cacat,
+  kelengkapan, dan pernyataan kejujuran;
+- simulasi komisi pemilik 10% dari harga barang, penjual menerima 90%, ongkir tidak dipotong;
+- dashboard penjual, favorit, chat, penawaran, pesanan manual, panel admin,
+  moderasi listing, dan buku besar komisi.
+
+## Keadaan saat ini
+
+`config.js` sengaja masih kosong. Selama kosong, halaman menampilkan peringatan
+**“Belum terhubung ke Supabase”**, katalog kosong, dan tidak ada data palsu.
+
+Marketplace sungguhan baru bisa dipakai setelah:
+
+1. proyek Supabase Budi dibuat;
+2. `supabase/schema.sql` dijalankan di SQL Editor;
+3. Project URL dan publishable/anon key publik dimasukkan ke `config.js`;
+4. alur daftar → masuk → jual → barang tampil di katalog diuji.
+
+## Pembayaran
+
+Penyedia pembayaran resmi belum terhubung. Aplikasi **tidak** mempunyai tombol bayar,
+saldo, checkout, escrow, atau potongan uang otomatis. Pesanan hanya mencatat harga,
+komisi 10%, penerimaan penjual 90%, dan status konfirmasi manual. Transfer manual atau
+di luar aplikasi tidak bisa dipotong oleh sistem.
+
+Komisi dan buku besar dihitung/dicatat oleh trigger database. Pembatalan/refund membuat
+catatan pembalikan. Pemotongan uang sungguhan memerlukan penyedia pembayaran marketplace
+resmi yang disetujui, misalnya jalur split payment/escrow dari penyedia pembayaran.
+
+## File
+
+- `index.html` — halaman utama GitHub Pages.
+- `styles.css` — tampilan mobile-first.
+- `app.js` — aplikasi frontend dan Supabase JS client.
+- `config.js` — Project URL dan publishable/anon key publik Supabase.
+- `logo.svg` — logo sementara versi SVG/teks agar seluruh repo bisa dikirim sebagai file teks.
+- `supabase/schema.sql` — tabel, constraint, trigger komisi, RLS, dan policy Storage.
+- `PANDUAN-BUDI.md` — langkah persis dari HP.
+
+Logo asli Budi berbentuk JPG. Snapshot-push GitHub Muse hanya menerima file teks UTF-8,
+jadi JPG asli tidak ikut dalam snapshot. Bila Budi mengunggah manual lewat website GitHub
+atau git lokal, logo asli dapat ditambahkan dan `index.html`/`app.js` diarahkan ke file itu.
+
+## Keamanan
+
+- Hanya Project URL dan publishable/anon key yang boleh masuk `config.js`.
+- **Jangan pernah** menaruh service-role/secret key atau kata sandi di repo/frontend/chat.
+- Row Level Security aktif di semua tabel aplikasi.
+- Publik hanya membaca listing aktif.
+- Penjual hanya mengubah listing miliknya.
+- Chat dan penawaran hanya untuk peserta percakapan.
+- Buku besar komisi hanya dibaca admin.
+- Klien tidak dapat menentukan harga pesanan, komisi, atau penerimaan penjual;
+  angka itu diisi trigger database.
+- Admin pertama ditetapkan lewat SQL Editor Supabase setelah akun Budi terdaftar,
+  seperti dijelaskan di akhir `supabase/schema.sql` dan `PANDUAN-BUDI.md`.
+
+## Menjalankan lokal
+
+Karena memakai module JavaScript, buka lewat server statis lokal, bukan `file://`.
+Contoh:
+
+```bash
+python3 -m http.server 8000
+```
+
+Lalu buka `http://localhost:8000/`.

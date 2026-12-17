@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="PRELOVED MARKET — marketplace barang bekas Indonesia. Barang Tak Terpakai, Jadi Rezeki!">
+  <meta name="theme-color" content="#047857">
+  <title>PRELOVED MARKET — Barang Tak Terpakai, Jadi Rezeki!</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">
+      <img src="logo.svg" alt="" width="44" height="44">
+      <span><strong>PRELOVED</strong><small>MARKET</small></span>
+    </a>
+    <nav class="topnav" aria-label="Navigasi utama">
+      <a href="#/">Beranda</a>
+      <a href="#/katalog">Katalog</a>
+      <a href="#/jual">Jual Barang</a>
+      <a href="#/chat">Chat</a>
+      <a href="#/akun" id="nav-account">Masuk</a>
+    </nav>
+  </header>
+
+  <div id="connection-banner" class="connection-banner" hidden>
+    <strong>Belum terhubung ke Supabase.</strong>
+    <span>Katalog masih kosong dan akun belum bisa dipakai. Isi <code>config.js</code> dengan Project URL dan publishable key Supabase, lalu muat ulang halaman. Panduan lengkap ada di <code>PANDUAN-BUDI.md</code>.</span>
+  </div>
+
+  <main id="app" tabindex="-1" aria-live="polite">
+    <section class="state-card"><h1>Memuat PRELOVED MARKET…</h1></section>
+  </main>
+
+  <nav class="bottomnav" aria-label="Navigasi bawah">
+    <a href="#/">Beranda</a>
+    <a href="#/katalog">Katalog</a>
+    <a href="#/jual" class="sell-link">+ Jual</a>
+    <a href="#/favorit">Favorit</a>
+    <a href="#/akun">Akun</a>
+  </nav>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

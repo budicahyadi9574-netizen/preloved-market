@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="PRELOVED MARKET">
+  <!-- Logo sementara versi teks/SVG agar bisa ikut snapshot-push GitHub.
+       Ganti file ini dengan logo asli Budi bila mengunggah manual lewat git/website GitHub. -->
+  <rect x="8" y="8" width="224" height="224" rx="42" fill="#ffffff"/>
+  <path d="M62 82h116l-10 112a14 14 0 0 1-14 12H86a14 14 0 0 1-14-12L62 82Z" fill="#047857"/>
+  <path d="M88 82c0-24 14-40 32-40s32 16 32 40" fill="none" stroke="#065f46" stroke-width="13" stroke-linecap="round"/>
+  <path d="M96 142a28 28 0 0 1 42-22M144 158a28 28 0 0 1-42 22" fill="none" stroke="#ffffff" stroke-width="11" stroke-linecap="round"/>
+  <path d="M140 104l-3 20-17-10Z" fill="#f97316"/>
+  <path d="M100 196l3-20 17 10Z" fill="#f97316"/>
+  <path d="M158 70l34 18-18 30-30-16Z" fill="#f97316"/>
+  <circle cx="168" cy="84" r="5" fill="#ffffff"/>
+</svg>

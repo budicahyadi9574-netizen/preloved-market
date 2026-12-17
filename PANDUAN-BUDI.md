@@ -1,0 +1,164 @@
+# Panduan Budi — PRELOVED MARKET Supabase + GitHub Pages
+
+Semua langkah ini bisa dilakukan dari HP. Kerjakan berurutan.
+Jangan kirim kata sandi atau service-role/secret key ke Muse atau siapa pun.
+
+## 1. Buat proyek Supabase gratis
+
+1. Buka `https://supabase.com/dashboard`.
+2. Masuk/daftar memakai akun Google atau email Budi.
+3. Tekan **New project**.
+4. Isi persis:
+   - **Name:** `preloved-market`
+   - **Database password:** buat kata sandi kuat dan simpan sendiri. **Jangan kirim ke Muse.**
+   - **Region:** pilih yang paling dekat dengan Indonesia bila tersedia, misalnya Singapore.
+   - **Pricing plan:** `Free`
+5. Tekan **Create new project**.
+6. Tunggu sampai dashboard proyek terbuka.
+
+## 2. Jalankan schema.sql
+
+1. Di proyek `preloved-market`, buka menu **SQL Editor**.
+2. Tekan **New query**.
+3. Minta Muse mengirim isi file `supabase/schema.sql`, atau buka file itu dari repo.
+4. Salin **seluruh** isi `schema.sql` ke kotak query.
+5. Tekan **Run**.
+6. Bila muncul error, jangan ubah sendiri. Screenshot pesan errornya dan kirim ke Muse.
+
+Schema ini membuat tabel akun/profil, listing, favorit, chat, penawaran, pesanan,
+buku besar komisi, aturan keadaan barang wajib, keamanan Row Level Security,
+dan bucket foto `listing-photos`.
+
+## 3. Ambil dua nilai publik Supabase
+
+1. Di dashboard proyek, buka **Settings**.
+2. Buka **API Keys** (di beberapa tampilan namanya **API**).
+3. Salin dua nilai ini:
+   - **Project URL** — bentuknya `https://xxxxxxxx.supabase.co`
+   - **Publishable key** — bila tidak ada, pakai **anon public key**.
+4. Kirim dua nilai publik itu ke Muse dengan format:
+
+```text
+Project URL: https://xxxxxxxx.supabase.co
+Publishable key: sb_publishable_xxxxxxxx
+```
+
+**Jangan kirim** nilai bernama `service_role`, `secret key`, database password,
+atau kata sandi akun. Dua nilai di atas memang publik dan aman ditaruh di `config.js`;
+keamanan data dijaga Row Level Security di database.
+
+## 4. Atur alamat website di Supabase Auth
+
+Setelah alamat GitHub Pages diketahui, alamatnya akan berbentuk:
+
+```text
+https://budicahyadi9574-netizen.github.io/preloved-market/
+```
+
+Di Supabase:
+
+1. Buka **Authentication**.
+2. Buka **URL Configuration**.
+3. Isi **Site URL** persis:
+
+```text
+https://budicahyadi9574-netizen.github.io/preloved-market/
+```
+
+4. Pada **Redirect URLs**, tambahkan:
+
+```text
+https://budicahyadi9574-netizen.github.io/preloved-market/**
+```
+
+5. Simpan.
+
+Ini membuat tautan konfirmasi email dan reset kata sandi kembali ke website yang benar.
+
+## 5. Buat repo GitHub
+
+Repo target belum ada. Muse tidak bisa membuatnya lewat konektor, jadi Budi buat sekali dari HP:
+
+1. Buka `https://github.com/new`.
+2. Masuk sebagai `budicahyadi9574-netizen`.
+3. Isi persis:
+   - **Owner:** `budicahyadi9574-netizen`
+   - **Repository name:** `preloved-market`
+   - **Description:** `PRELOVED MARKET - marketplace barang bekas Indonesia`
+   - **Visibility:** `Public`
+   - **Add a README file:** jangan dicentang
+   - **Add .gitignore:** `None`
+   - **Choose a license:** `None`
+4. Tekan **Create repository**.
+5. Kabari Muse: **“Repo preloved-market sudah dibuat.”**
+
+Setelah itu Muse mengirim file teks aplikasi ke repo tersebut. Jangan memakai repo
+`Tole-art` atau `budi-jasa`.
+
+## 6. Aktifkan GitHub Pages
+
+Setelah Muse mengabari file sudah terkirim:
+
+1. Buka `https://github.com/budicahyadi9574-netizen/preloved-market`.
+2. Buka **Settings**.
+3. Di menu kiri pilih **Pages**.
+4. Pada **Build and deployment → Source**, pilih `Deploy from a branch`.
+5. Pada **Branch**, pilih:
+   - Branch: `main`
+   - Folder: `/(root)`
+6. Tekan **Save**.
+7. Tunggu beberapa menit, lalu buka:
+
+```text
+https://budicahyadi9574-netizen.github.io/preloved-market/
+```
+
+Bila masih 404, periksa lagi Branch jangan sampai `None`, lalu simpan ulang.
+Bila tampilan lama masih muncul, tutup tab itu sepenuhnya, buka link lagi, lalu refresh.
+
+## 7. Daftar akun dan jadikan Budi admin
+
+1. Buka website PRELOVED MARKET.
+2. Tekan **Daftar**, buat akun memakai email Budi.
+3. Buka email dan klik tautan konfirmasi bila diminta.
+4. Masuk ke website.
+5. Kembali ke Supabase → **SQL Editor** → **New query**.
+6. Jalankan perintah berikut, ganti emailnya dengan email akun Budi:
+
+```sql
+update public.profiles
+set role = 'admin'
+where id = (
+  select id from auth.users where email = 'EMAIL_BUDI_DI_SINI'
+);
+```
+
+7. Tekan **Run**.
+8. Keluar dari website lalu masuk lagi. Menu **Admin** seharusnya muncul di Akun/Dashboard.
+
+Perintah admin dijalankan di SQL Editor milik Budi. Tidak perlu service-role key di website.
+
+## 8. Uji alur pertama
+
+Uji berurutan dan kabari Muse hasilnya:
+
+1. Daftar akun penjual.
+2. Masuk.
+3. Tekan **Jual Barang**.
+4. Isi barang uji dan semua keadaan barang wajib.
+5. Unggah satu foto.
+6. Terbitkan.
+7. Pastikan barang muncul di **Katalog**.
+8. Buka detail dan pastikan kotak **“Keadaan barang dari penjual”** tampil.
+9. Coba simpan favorit, chat, dan penawaran dari akun kedua bila ada.
+
+Sampai uji ini lolos, jangan umumkan marketplace sebagai sudah live untuk publik.
+
+## Catatan pembayaran dan komisi
+
+- Komisi pemilik: **10% dari harga barang**.
+- Penjual menerima: **90%**.
+- Ongkir tidak dipotong.
+- Pembayaran resmi belum terhubung, jadi belum ada potongan uang otomatis.
+- Pesanan di aplikasi saat ini hanya pencatatan dan konfirmasi manual.
+- Jangan transfer hanya karena melihat status di aplikasi; periksa barang dan penjual dulu.
