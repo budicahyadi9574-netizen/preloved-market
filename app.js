@@ -61,6 +61,8 @@ let session = null;
 let profile = null;
 let listingsCache = [];
 let favorites = new Set();
+let blockedUsers = new Set();
+let blocksReady = false;
 
 const app = document.querySelector("#app");
 const banner = document.querySelector("#connection-banner");
@@ -184,6 +186,182 @@ export function maskAccountNumber(number) {
   return `•••• ${digits.slice(-4)}`;
 }
 
+const TERMS_VERSION = "2026-12-17";
+const REPORT_REASONS = {
+  penipuan: "Penipuan / mencurigakan",
+  barang_ilegal: "Barang ilegal / terlarang",
+  keterangan_tidak_jujur: "Keterangan barang tidak jujur",
+  pelecehan: "Pelecehan / kata kasar",
+  spam: "Spam / iklan berulang",
+  lainnya: "Lainnya",
+};
+
+export function validateReport(data) {
+  const errors = [];
+  if (!REPORT_REASONS[data.reason]) errors.push("Pilih alasan laporan.");
+  if (!data.listing_id && !data.reported_user_id) {
+    errors.push("Laporan harus menunjuk barang atau pengguna.");
+  }
+  if ((data.note || "").length > 1000) errors.push("Catatan maksimal 1000 karakter.");
+  return errors;
+}
+
+// Fitur baru (laporan/blokir/syarat/hapus akun) butuh
+// migration-laporan-blokir.sql. Sebelum migration dijalankan,
+// tampilkan pesan yang jelas, bukan error mentah.
+function isMissingFeatureTable(error) {
+  const text = `${error?.code || ""} ${error?.message || ""}`;
+  return /PGRST202|PGRST204|PGRST205|42P01|42703|does not exist|Could not find/i.test(text);
+}
+
+function featureNotReadyToast(feature) {
+  toast(`Fitur ${feature} perlu update database dulu (migration-laporan-blokir.sql belum dijalankan di Supabase).`);
+}
+
+function termsAccepted() {
+  return Boolean(profile?.terms_accepted_at)
+    || localStorage.getItem("preloved-terms-accepted") === TERMS_VERSION;
+}
+
+// Gerbang persetujuan syarat sebelum pertama menjual/chat.
+async function ensureTerms(actionLabel = "melanjutkan") {
+  if (!session?.user) return false;
+  if (termsAccepted()) {
+    // Persetujuan lama di perangkat dicoba dicatat ke database diam-diam.
+    if (!profile?.terms_accepted_at && supabase) {
+      const { data } = await supabase.rpc("accept_terms", { p_version: TERMS_VERSION });
+      if (data && profile) profile.terms_accepted_at = data;
+    }
+    return true;
+  }
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.className = "modal-overlay";
+    overlay.innerHTML = `
+      <section class="panel modal-card" role="dialog" aria-modal="true" aria-labelledby="terms-title">
+        <h2 id="terms-title">Setujui Syarat Penggunaan</h2>
+        <p class="muted">Sebelum ${esc(actionLabel)}, baca dan setujui
+        <a href="#/syarat" target="_blank" rel="noopener">Syarat Penggunaan</a> dan
+        <a href="#/privasi" target="_blank" rel="noopener">Kebijakan Privasi</a>
+        PRELOVED MARKET. Intinya: tulis keadaan barang dengan jujur, dilarang
+        menjual barang ilegal atau menipu, pembayaran masih transfer manual ke
+        rekening pemilik dengan komisi 10% dari harga barang.</p>
+        <label class="check"><input type="checkbox" id="terms-check">
+          <span>Saya sudah membaca dan menyetujui Syarat Penggunaan dan Kebijakan Privasi.</span></label>
+        <div class="actions">
+          <button class="btn orange" id="terms-accept" type="button" disabled>Setuju &amp; Lanjut</button>
+          <button class="btn ghost" id="terms-cancel" type="button">Batal</button>
+        </div>
+      </section>`;
+    document.body.appendChild(overlay);
+    const check = overlay.querySelector("#terms-check");
+    const accept = overlay.querySelector("#terms-accept");
+    check.addEventListener("change", () => { accept.disabled = !check.checked; });
+    overlay.querySelector("#terms-cancel").addEventListener("click", () => {
+      overlay.remove();
+      resolve(false);
+    });
+    accept.addEventListener("click", async () => {
+      accept.disabled = true;
+      const { data, error } = await supabase.rpc("accept_terms", { p_version: TERMS_VERSION });
+      if (error && !isMissingFeatureTable(error)) {
+        toast(error.message);
+        accept.disabled = false;
+        return;
+      }
+      if (error) {
+        localStorage.setItem("preloved-terms-accepted", TERMS_VERSION);
+        toast("Persetujuan tercatat di perangkat ini. Pencatatan di database aktif setelah update database dijalankan.");
+      } else if (profile) {
+        profile.terms_accepted_at = data;
+        profile.terms_version = TERMS_VERSION;
+      }
+      overlay.remove();
+      resolve(true);
+    });
+  });
+}
+
+// Formulir laporan barang/pengguna.
+function openReportForm({ listingId = null, reportedUserId = null, label = "" }) {
+  if (!requireLogin()) return;
+  const overlay = document.createElement("div");
+  overlay.className = "modal-overlay";
+  overlay.innerHTML = `
+    <section class="panel modal-card" role="dialog" aria-modal="true" aria-labelledby="report-title">
+      <h2 id="report-title">Laporkan ${esc(label || "konten ini")}</h2>
+      <p class="muted">Laporan hanya bisa dibaca kamu dan admin. Admin dapat
+      menyembunyikan barang atau menindak pengguna yang melanggar.</p>
+      <form id="report-form">
+        <div class="field"><label for="report-reason">Alasan *</label>
+          <select id="report-reason" name="reason" required>
+            <option value="">Pilih alasan…</option>
+            ${Object.entries(REPORT_REASONS).map(([value, text]) =>
+              `<option value="${value}">${esc(text)}</option>`).join("")}
+          </select></div>
+        <div class="field"><label for="report-note">Catatan</label>
+          <textarea id="report-note" name="note" maxlength="1000"
+            placeholder="Jelaskan singkat apa yang terjadi (maksimal 1000 karakter)."></textarea></div>
+        <div class="actions">
+          <button class="btn danger" type="submit">Kirim Laporan</button>
+          <button class="btn ghost" id="report-cancel" type="button">Batal</button>
+        </div>
+      </form>
+    </section>`;
+  document.body.appendChild(overlay);
+  overlay.querySelector("#report-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#report-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const payload = {
+      reporter_id: session.user.id,
+      reported_user_id: reportedUserId,
+      listing_id: listingId,
+      reason: String(data.get("reason") || ""),
+      note: String(data.get("note") || "").trim(),
+    };
+    const errors = validateReport(payload);
+    if (errors.length) { toast(errors.join(" ")); return; }
+    const { error } = await supabase.from("reports").insert(payload);
+    if (error) {
+      if (isMissingFeatureTable(error)) featureNotReadyToast("laporan");
+      else toast(error.message);
+      return;
+    }
+    overlay.remove();
+    toast("Laporan terkirim. Terima kasih, admin akan meninjaunya.");
+  });
+}
+
+async function toggleBlock(otherUserId, otherName = "pengguna ini") {
+  if (!requireLogin()) return false;
+  if (blockedUsers.has(otherUserId)) {
+    const { error } = await supabase.from("blocks").delete()
+      .eq("blocker_id", session.user.id).eq("blocked_id", otherUserId);
+    if (error) {
+      if (isMissingFeatureTable(error)) featureNotReadyToast("blokir");
+      else toast(error.message);
+      return false;
+    }
+    blockedUsers.delete(otherUserId);
+    toast(`Blokir ${otherName} dibuka.`);
+    return true;
+  }
+  if (!confirm(`Blokir ${otherName}? Dia tidak bisa lagi membuka chat, mengirim pesan, atau membuat penawaran kepadamu.`)) {
+    return false;
+  }
+  const { error } = await supabase.from("blocks")
+    .insert({ blocker_id: session.user.id, blocked_id: otherUserId });
+  if (error) {
+    if (isMissingFeatureTable(error)) featureNotReadyToast("blokir");
+    else toast(error.message);
+    return false;
+  }
+  blockedUsers.add(otherUserId);
+  toast(`${otherName} diblokir. Daftar blokir ada di Profil.`);
+  return true;
+}
+
 function isMissingShippingColumn(error) {
   const text = `${error?.code || ""} ${error?.message || ""}`;
   return /PGRST204|42703|column .* does not exist|Could not find the .* column/i.test(text);
@@ -272,13 +450,18 @@ async function initSupabase() {
 async function loadProfileAndFavorites() {
   profile = null;
   favorites = new Set();
+  blockedUsers = new Set();
+  blocksReady = false;
   document.querySelector("#nav-account").textContent = session?.user ? "Akun" : "Masuk";
   if (!supabase || !session?.user) return;
 
-  const [{ data: profileData }, { data: favoriteRows }] = await Promise.all([
+  const [{ data: profileData }, { data: favoriteRows }, blockResult] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", session.user.id).maybeSingle(),
     supabase.from("favorites").select("listing_id").eq("user_id", session.user.id),
+    supabase.from("blocks").select("blocked_id").eq("blocker_id", session.user.id),
   ]);
+  blocksReady = !blockResult.error;
+  blockedUsers = new Set((blockResult.data || []).map((row) => row.blocked_id));
   profile = profileData || null;
   if (!profile) {
     const { data: created } = await supabase
@@ -295,6 +478,13 @@ async function loadProfileAndFavorites() {
     profile = created || null;
   }
   favorites = new Set((favoriteRows || []).map((row) => row.listing_id));
+  if (profile && !profile.terms_accepted_at
+      && session.user.user_metadata?.terms_accepted === true) {
+    const { data } = await supabase.rpc("accept_terms", {
+      p_version: session.user.user_metadata?.terms_version || TERMS_VERSION,
+    });
+    if (data) profile.terms_accepted_at = data;
+  }
 }
 
 async function fetchListings({ search = "", category = "" } = {}) {
@@ -369,6 +559,7 @@ async function renderHome() {
         <div class="actions">
           <a class="btn orange" href="#/katalog">Lihat Katalog</a>
           <a class="btn ghost" href="#/jual">Jual Barang</a>
+          <button class="btn ghost install-app" type="button" hidden>⬇ Install Aplikasi</button>
         </div>
       </div>
       <div class="hero-logo">
@@ -535,7 +726,9 @@ async function renderDetail(id) {
             ${stock.soldOut
               ? `<button class="btn" type="button" disabled>Habis / Terjual</button>`
               : `<button class="btn" id="create-order" type="button">Pesan &amp; Bayar Transfer</button>`}
-            <button class="btn ghost" id="favorite" type="button">${isFavorite ? "♥ Tersimpan" : "♡ Favorit"}</button>`}
+            <button class="btn ghost" id="favorite" type="button">${isFavorite ? "♥ Tersimpan" : "♡ Favorit"}</button>
+            <button class="btn ghost" id="report-listing" type="button">⚑ Laporkan Barang</button>
+            <button class="btn ghost" id="report-seller" type="button">⚑ Laporkan Penjual</button>`}
         </div>
       </div>
     </article>`;
@@ -564,8 +757,19 @@ async function renderDetail(id) {
     }
   });
 
+  document.querySelector("#report-listing")?.addEventListener("click", () => {
+    openReportForm({ listingId: item.id, reportedUserId: item.seller_id, label: "barang ini" });
+  });
+  document.querySelector("#report-seller")?.addEventListener("click", () => {
+    openReportForm({
+      reportedUserId: item.seller_id,
+      label: `penjual ${item.seller?.display_name || ""}`.trim(),
+    });
+  });
+
   document.querySelector("#chat-seller")?.addEventListener("click", async () => {
     if (!requireLogin()) return;
+    if (!await ensureTerms("mulai chat")) return;
     const { data: existing } = await supabase
       .from("conversations")
       .select("id")
@@ -579,8 +783,11 @@ async function renderDetail(id) {
           .insert({ listing_id: item.id, buyer_id: session.user.id, seller_id: item.seller_id })
           .select("id")
           .single();
-    if (chatError) toast(chatError.message);
-    else go(`/chat/${data.id}`);
+    if (chatError) {
+      toast(/row-level security|policy/i.test(chatError.message)
+        ? "Chat tidak bisa dibuka. Penjual ini tidak menerima chat darimu."
+        : chatError.message);
+    } else go(`/chat/${data.id}`);
   });
 
   document.querySelector("#create-order")?.addEventListener("click", () => {
@@ -639,6 +846,9 @@ function renderRegister() {
       <div class="field"><label for="password">Kata sandi</label>
         <input id="password" name="password" type="password" autocomplete="new-password" minlength="8" required>
         <small>Minimal 8 karakter. Jangan kirim kata sandi ini ke siapa pun, termasuk Muse.</small></div>
+      <label class="check" style="margin-bottom:15px"><input type="checkbox" name="terms" required>
+        <span>Saya menyetujui <a href="#/syarat" target="_blank" rel="noopener">Syarat Penggunaan</a>
+        dan <a href="#/privasi" target="_blank" rel="noopener">Kebijakan Privasi</a> PRELOVED MARKET.</span></label>
       <button class="btn orange" type="submit" ${configured ? "" : "disabled"}>Daftar</button>
     </form>
     <p class="muted">Sudah punya akun? <a href="#/masuk">Masuk</a></p>`);
@@ -647,11 +857,19 @@ function renderRegister() {
     event.preventDefault();
     if (!requireConnection()) return;
     const data = new FormData(event.currentTarget);
+    if (!data.get("terms")) {
+      toast("Centang persetujuan Syarat Penggunaan dan Kebijakan Privasi dulu.");
+      return;
+    }
     const { data: result, error } = await supabase.auth.signUp({
       email: data.get("email"),
       password: data.get("password"),
       options: {
-        data: { display_name: data.get("display_name") },
+        data: {
+          display_name: data.get("display_name"),
+          terms_accepted: true,
+          terms_version: TERMS_VERSION,
+        },
         emailRedirectTo: `${location.origin}${location.pathname}`,
       },
     });
@@ -737,6 +955,13 @@ async function renderSell(editId = "") {
     return;
   }
   if (!requireLogin()) return;
+  if (!editId && !await ensureTerms("menjual barang")) {
+    app.innerHTML = `<section class="state-card"><h1>Syarat belum disetujui</h1>
+      <p class="muted">Untuk menjual barang, kamu perlu menyetujui
+      <a href="#/syarat">Syarat Penggunaan</a> dan <a href="#/privasi">Kebijakan Privasi</a> dulu.</p>
+      <a class="btn orange" href="#/jual">Coba Lagi</a></section>`;
+    return;
+  }
 
   let item = null;
   if (editId) {
@@ -1307,6 +1532,12 @@ async function renderProfile() {
     .eq("user_id", session.user.id)
     .maybeSingle();
   const payoutReady = !payoutError;
+  let blockedProfiles = [];
+  if (blockedUsers.size) {
+    const { data } = await supabase.from("profiles")
+      .select("id,display_name,city").in("id", [...blockedUsers]);
+    blockedProfiles = data || [];
+  }
   app.innerHTML = `
     <section class="panel form-wrap">
       <h1>Profil Saya</h1>
@@ -1352,6 +1583,38 @@ async function renderProfile() {
       </form>` : `
       <div class="notice warn"><strong>Migration pembayaran belum dijalankan di Supabase.</strong>
       Form rekening aktif setelah migration-pembayaran.sql dijalankan.</div>`}
+
+      <hr style="border:0;border-top:1px solid var(--line);margin:28px 0">
+      <h2>Pengguna yang Diblokir</h2>
+      ${!blocksReady ? `<div class="notice warn"><strong>Fitur blokir perlu update database dulu</strong>
+        (migration-laporan-blokir.sql belum dijalankan di Supabase).</div>`
+      : blockedProfiles.length ? `<div class="list">${blockedProfiles.map((person) => `
+        <article class="list-item">
+          <div><h3>${esc(person.display_name || "Pengguna PRELOVED")}</h3>
+          <div class="meta">${esc(person.city || "")}</div></div>
+          <button class="btn small ghost" data-unblock="${esc(person.id)}"
+            data-unblock-name="${esc(person.display_name || "pengguna ini")}" type="button">Buka Blokir</button>
+        </article>`).join("")}</div>`
+      : `<p class="muted">Belum ada pengguna yang kamu blokir. Tombol Blokir ada di halaman chat.</p>`}
+
+      <hr style="border:0;border-top:1px solid var(--line);margin:28px 0">
+      <h2>Hapus Akun</h2>
+      <div class="notice warn">
+        Menghapus akun bersifat <strong>permanen</strong>: profil, barang yang belum
+        pernah dipesan, foto, chat, favorit, dan rekening pencairanmu dihapus.
+        Catatan transaksi yang sudah selesai dipertahankan untuk pihak lain dan
+        buku komisi, tanpa nama, alamat, dan rekeningmu. Akun dengan pesanan yang
+        belum selesai tidak bisa dihapus sampai pesanannya tuntas.
+        <a href="#/hapus-akun">Baca penjelasan lengkap</a>.
+      </div>
+      <form id="delete-account-form" style="margin-top:16px">
+        <div class="field"><label for="delete-confirm-text">Ketik HAPUS untuk konfirmasi</label>
+          <input id="delete-confirm-text" name="confirm_text" autocomplete="off"
+            placeholder="HAPUS"></div>
+        <label class="check" style="margin-bottom:15px"><input type="checkbox" name="confirm_check" required>
+          <span>Saya paham akun dan data saya dihapus permanen dan tidak bisa dikembalikan.</span></label>
+        <button class="btn danger" type="submit">Hapus Akun Saya Permanen</button>
+      </form>
     </section>`;
   bindLogout();
   document.querySelector("#profile-form").addEventListener("submit", async (event) => {
@@ -1393,6 +1656,39 @@ async function renderProfile() {
       render();
     }
   });
+  document.querySelectorAll("[data-unblock]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      if (await toggleBlock(button.dataset.unblock, button.dataset.unblockName)) render();
+    });
+  });
+  document.querySelector("#delete-account-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    if (String(data.get("confirm_text") || "").trim() !== "HAPUS") {
+      toast("Ketik HAPUS persis untuk mengonfirmasi penghapusan akun.");
+      return;
+    }
+    if (!data.get("confirm_check")) {
+      toast("Centang pernyataan paham akibat penghapusan akun dulu.");
+      return;
+    }
+    if (!confirm("Terakhir: hapus akunmu permanen sekarang? Ini tidak bisa dibatalkan.")) return;
+    const button = event.currentTarget.querySelector("button[type=submit]");
+    button.disabled = true;
+    const { error } = await supabase.rpc("delete_my_account");
+    if (error) {
+      button.disabled = false;
+      if (isMissingFeatureTable(error)) featureNotReadyToast("hapus akun");
+      else toast(error.message);
+      return;
+    }
+    localStorage.removeItem("preloved-terms-accepted");
+    await supabase.auth.signOut().catch(() => {});
+    session = null;
+    profile = null;
+    toast("Akunmu sudah dihapus permanen. Terima kasih sudah memakai PRELOVED MARKET.");
+    go("/");
+  });
 }
 
 async function renderChat(activeId = "") {
@@ -1433,6 +1729,13 @@ async function renderChat(activeId = "") {
   }
 
   const isSeller = active?.seller_id === session.user.id;
+  const otherUserId = active
+    ? (isSeller ? active.buyer_id : active.seller_id)
+    : null;
+  const otherName = active
+    ? (isSeller ? active.buyer?.display_name : active.seller?.display_name) || "Pengguna PRELOVED"
+    : "";
+  const iBlockedOther = otherUserId ? blockedUsers.has(otherUserId) : false;
   app.innerHTML = `
     <section>
       <h1>Chat & Penawaran</h1>
@@ -1453,6 +1756,11 @@ async function renderChat(activeId = "") {
         <div class="panel">
           <h2 style="margin-top:0">${esc(active.listing?.title || "Percakapan")}</h2>
           <p class="muted">Harga listing ${rupiah(active.listing?.price)}. Sepakati keadaan barang, pembayaran, dan pengiriman dengan aman.</p>
+          <div class="actions" style="margin:0 0 14px">
+            <button class="btn small ghost" id="report-user" type="button">⚑ Laporkan ${esc(otherName)}</button>
+            <button class="btn small ${iBlockedOther ? "" : "danger"}" id="block-user" type="button">${iBlockedOther ? "Buka Blokir" : "Blokir Pengguna"}</button>
+          </div>
+          ${iBlockedOther ? `<div class="notice warn" style="margin-bottom:14px">Kamu memblokir ${esc(otherName)}. Dia tidak bisa mengirim pesan atau penawaran kepadamu. Buka blokir bila ingin melanjutkan chat.</div>` : ""}
           <div class="messages" id="messages">
             ${messages.length ? messages.map((message) => `
               <div class="message ${message.sender_id === session.user.id ? "mine" : ""}">
@@ -1500,27 +1808,51 @@ async function renderChat(activeId = "") {
   const messageBox = document.querySelector("#messages");
   if (messageBox) messageBox.scrollTop = messageBox.scrollHeight;
 
+  document.querySelector("#report-user")?.addEventListener("click", () => {
+    openReportForm({
+      reportedUserId: otherUserId,
+      listingId: active.listing_id,
+      label: otherName,
+    });
+  });
+  document.querySelector("#block-user")?.addEventListener("click", async () => {
+    if (await toggleBlock(otherUserId, otherName)) render();
+  });
+
   document.querySelector("#message-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (iBlockedOther) {
+      toast("Kamu memblokir pengguna ini. Buka blokir dulu bila ingin mengirim pesan.");
+      return;
+    }
+    if (!await ensureTerms("mengirim pesan")) return;
     const data = new FormData(event.currentTarget);
     const { error: sendError } = await supabase.from("messages").insert({
       conversation_id: active.id,
       sender_id: session.user.id,
       body: String(data.get("body") || "").trim(),
     });
-    if (sendError) toast(sendError.message);
-    else render();
+    if (sendError) {
+      toast(/tidak menerima pesan|row-level security|policy/i.test(sendError.message)
+        ? "Pesan tidak bisa dikirim. Pengguna ini tidak menerima pesan darimu."
+        : sendError.message);
+    } else render();
   });
 
   document.querySelector("#offer-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (!await ensureTerms("membuat penawaran")) return;
     const data = new FormData(event.currentTarget);
     const { error: offerError } = await supabase.from("offers").insert({
       conversation_id: active.id,
       buyer_id: session.user.id,
       amount: Math.round(Number(data.get("amount")) || 0),
     });
-    if (offerError) toast(offerError.message);
+    if (offerError) {
+      toast(/row-level security|policy/i.test(offerError.message)
+        ? "Penawaran tidak bisa dikirim. Penjual ini tidak menerima penawaran darimu."
+        : offerError.message);
+    }
     else {
       toast("Penawaran terkirim.");
       render();
@@ -1802,7 +2134,7 @@ async function renderAdmin() {
     return;
   }
 
-  const [{ data: items }, { data: ledger, error }, { data: adminOrders }] = await Promise.all([
+  const [{ data: items }, { data: ledger, error }, { data: adminOrders }, reportResult] = await Promise.all([
     supabase.from("listings")
       .select("*, seller:profiles!listings_seller_id_fkey(display_name)")
       .order("created_at", { ascending: false }).limit(100),
@@ -1812,7 +2144,13 @@ async function renderAdmin() {
     supabase.from("orders")
       .select("*, listing:listings(title), buyer:profiles!orders_buyer_id_fkey(display_name), seller:profiles!orders_seller_id_fkey(display_name)")
       .order("created_at", { ascending: false }).limit(100),
+    supabase.from("reports")
+      .select("*, reporter:profiles!reports_reporter_id_fkey(display_name), reported:profiles!reports_reported_user_id_fkey(display_name), listing:listings(title,status)")
+      .order("created_at", { ascending: false }).limit(100),
   ]);
+  const reports = reportResult.data || [];
+  const reportsReady = !reportResult.error;
+  const openReports = reports.filter((r) => ["baru", "ditinjau"].includes(r.status));
   const total = (ledger || []).reduce((sum, row) => sum + row.amount, 0);
   const { data: adminAccounts } = adminOrders?.length
     ? await supabase.from("seller_payout_accounts").select("*")
@@ -1886,6 +2224,34 @@ async function renderAdmin() {
           || "<p class='muted'>Tidak ada payout menunggu.</p>"}
       </div>
 
+      <h2 style="margin-top:32px">Laporan Pengguna (${openReports.length} terbuka)</h2>
+      ${!reportsReady ? `<div class="notice warn"><strong>Fitur laporan perlu update database dulu</strong>
+        (migration-laporan-blokir.sql belum dijalankan di Supabase).</div>`
+      : reports.length ? `<div class="list">${reports.map((report) => `
+        <article class="list-item">
+          <div>
+            <span class="badge ${report.status === "baru" ? "orange" : ""}">${esc(report.status)}</span>
+            <h3>${esc(REPORT_REASONS[report.reason] || report.reason)}</h3>
+            <div class="meta">
+              Pelapor: ${esc(report.reporter?.display_name || "(akun dihapus)")} ·
+              Dilaporkan: ${esc(report.reported?.display_name || "(akun dihapus)")}<br>
+              ${report.listing ? `Barang: ${esc(report.listing.title)} (${esc(report.listing.status)})<br>` : ""}
+              ${new Date(report.created_at).toLocaleString("id-ID")}
+              ${report.note ? `<br>Catatan: ${esc(report.note)}` : ""}
+            </div>
+          </div>
+          <div class="actions" style="margin:0">
+            ${report.listing_id ? `<a class="btn small ghost" href="#/barang/${esc(report.listing_id)}">Lihat Barang</a>
+            ${report.listing?.status !== "hidden"
+              ? `<button class="btn small danger" data-report-hide="${esc(report.listing_id)}" type="button">Sembunyikan Barang</button>` : ""}` : ""}
+            ${report.status !== "selesai"
+              ? `<button class="btn small" data-report-done="${esc(report.id)}" type="button">Tandai Selesai</button>` : ""}
+            ${report.status === "baru"
+              ? `<button class="btn small ghost" data-report-review="${esc(report.id)}" type="button">Tandai Ditinjau</button>` : ""}
+          </div>
+        </article>`).join("")}</div>`
+      : "<p class='muted'>Belum ada laporan.</p>"}
+
       <h2 style="margin-top:32px">Moderasi Listing</h2>
       <div class="list">
         ${(items || []).map((item) => `<article class="list-item">
@@ -1956,7 +2322,220 @@ async function renderAdmin() {
   document.querySelectorAll("[data-unhide]").forEach((button) => {
     button.addEventListener("click", () => setStatus(button.dataset.unhide, "active"));
   });
+  document.querySelectorAll("[data-report-hide]").forEach((button) => {
+    button.addEventListener("click", () => setStatus(button.dataset.reportHide, "hidden"));
+  });
+  const setReportStatus = async (id, status) => {
+    const { error: reportError } = await supabase.from("reports")
+      .update({ status }).eq("id", id);
+    if (reportError) toast(reportError.message);
+    else render();
+  };
+  document.querySelectorAll("[data-report-done]").forEach((button) => {
+    button.addEventListener("click", () => setReportStatus(button.dataset.reportDone, "selesai"));
+  });
+  document.querySelectorAll("[data-report-review]").forEach((button) => {
+    button.addEventListener("click", () => setReportStatus(button.dataset.reportReview, "ditinjau"));
+  });
 }
+
+function legalShell(title, inner) {
+  app.innerHTML = `
+    <article class="panel legal">
+      <h1>${esc(title)}</h1>
+      <p class="muted">PRELOVED MARKET · Berlaku sejak 17 Desember 2026 · Versi ${TERMS_VERSION}</p>
+      ${inner}
+      <hr style="border:0;border-top:1px solid var(--line);margin:28px 0">
+      <p class="muted">Pertanyaan tentang halaman ini: hubungi admin lewat chat di
+      aplikasi. PRELOVED MARKET dikelola perorangan dari Serang, Banten.</p>
+      <div class="actions">
+        <a class="btn ghost" href="#/privasi">Kebijakan Privasi</a>
+        <a class="btn ghost" href="#/syarat">Syarat Penggunaan</a>
+        <a class="btn ghost" href="#/hapus-akun">Hapus Akun</a>
+        <a class="btn" href="#/">Beranda</a>
+      </div>
+    </article>`;
+}
+
+function renderPrivacy() {
+  legalShell("Kebijakan Privasi", `
+    <h2>Data yang kami simpan</h2>
+    <ul>
+      <li><strong>Akun:</strong> alamat email, kata sandi (tersimpan terenkripsi oleh
+      penyedia login, tidak bisa kami baca), nama tampilan, kota, dan nomor
+      WhatsApp hanya bila kamu mengisinya sendiri di profil.</li>
+      <li><strong>Barang yang dijual:</strong> judul, foto, harga, kategori, kota dan
+      kecamatan asal, serta keterangan keadaan barang yang kamu tulis. Data ini
+      tampil publik di katalog.</li>
+      <li><strong>Chat dan penawaran</strong> antara pembeli dan penjual.</li>
+      <li><strong>Pesanan:</strong> nama penerima, nomor telepon, dan alamat tujuan
+      pengiriman yang diisi pembeli. Alamat ini hanya bisa dilihat pembeli,
+      penjual barang itu, dan admin.</li>
+      <li><strong>Rekening pencairan penjual</strong> (bank/e-wallet, nomor, nama
+      pemilik). Ini privat: hanya kamu dan admin yang bisa melihatnya, tidak
+      tampil di katalog dan tidak diberikan ke pembeli.</li>
+      <li><strong>Alamat jalan penjual</strong> bila diisi: privat, hanya penjual
+      dan admin. Publik hanya melihat kota/kecamatan asal.</li>
+      <li><strong>Laporan dan blokir:</strong> laporan yang kamu kirim hanya bisa
+      dibaca kamu dan admin. Daftar blokirmu hanya bisa kamu lihat.</li>
+    </ul>
+
+    <h2>Untuk apa data dipakai</h2>
+    <ul>
+      <li>Menjalankan marketplace: katalog, chat, penawaran, pesanan, pengiriman.</li>
+      <li>Pembayaran manual: pembeli mentransfer total pesanan ke rekening pemilik
+      yang ditampilkan di aplikasi, admin mengonfirmasi, komisi 10% dari harga
+      barang menjadi bagian pemilik, lalu 90% harga barang + ongkir + biaya
+      pengemasan diteruskan admin ke rekening pencairan penjual. Belum ada
+      pembayaran otomatis atau escrow; rekening penjual dipakai admin hanya
+      untuk meneruskan hasil penjualan itu.</li>
+      <li>Keamanan dan moderasi: menindak laporan, menyembunyikan barang yang
+      melanggar, dan mencegah penipuan.</li>
+    </ul>
+
+    <h2>Yang tidak kami lakukan</h2>
+    <ul>
+      <li>Kami tidak menjual data pribadimu ke pihak lain.</li>
+      <li>Kami tidak meminta kata sandi, PIN, atau kode OTP lewat chat. Jangan
+      berikan ke siapa pun yang mengaku admin.</li>
+      <li>Nomor rekening pencairan dan alamat jalanmu tidak ditampilkan publik.</li>
+    </ul>
+
+    <h2>Penyedia layanan</h2>
+    <p>Data aplikasi disimpan di Supabase (database, login, dan penyimpanan foto)
+    dan situs ditayangkan lewat GitHub Pages. Foto barang tampil publik lewat
+    tautan foto tersebut.</p>
+
+    <h2>Hak kamu</h2>
+    <ul>
+      <li>Mengubah nama tampilan, nomor WhatsApp, kota, dan rekening pencairan di
+      halaman Profil.</li>
+      <li>Menghapus atau mengubah barang jualanmu sendiri.</li>
+      <li>Meminta penghapusan akun kapan pun: lewat tombol Hapus Akun di Profil,
+      atau baca <a href="#/hapus-akun">halaman Hapus Akun</a> bila tidak bisa masuk.
+      Catatan transaksi yang sudah selesai dapat dipertahankan untuk pihak lain
+      dan pembukuan komisi, tanpa nama, alamat, dan rekeningmu.</li>
+    </ul>
+
+    <h2>Perubahan kebijakan</h2>
+    <p>Bila kebijakan ini berubah, versi dan tanggal di atas diperbarui dan
+    pengguna dapat diminta menyetujui lagi sebelum menjual atau chat.</p>`);
+}
+
+function renderTerms() {
+  legalShell("Syarat Penggunaan", `
+    <h2>Tentang layanan</h2>
+    <p>PRELOVED MARKET adalah marketplace barang bekas yang dikelola perorangan
+    dari Serang, Banten. Pengguna bisa menjual dan membeli barang bekas dengan
+    keterangan keadaan barang yang ditulis penjual. Dengan mendaftar, menjual,
+    atau chat, kamu menyetujui syarat ini dan
+    <a href="#/privasi">Kebijakan Privasi</a>.</p>
+
+    <h2>Akun</h2>
+    <ul>
+      <li>Gunakan email yang benar dan jaga kata sandimu. Aktivitas dari akunmu
+      adalah tanggung jawabmu.</li>
+      <li>Satu orang boleh punya akun pembeli dan penjual dalam akun yang sama.
+      Dilarang menyamar sebagai orang lain atau admin.</li>
+    </ul>
+
+    <h2>Menjual barang</h2>
+    <ul>
+      <li>Setiap barang wajib memuat keterangan keadaan yang jujur: kondisi, lama
+      pemakaian, deskripsi keadaan, minus/cacat, dan kelengkapan.</li>
+      <li>Dilarang menjual barang ilegal, barang curian, barang berbahaya, atau
+      barang yang melanggar hukum dan hak orang lain.</li>
+      <li>Foto dan keterangan harus milikmu dan sesuai barang aslinya.</li>
+      <li>Admin dapat menyembunyikan atau menghapus barang yang melanggar tanpa
+      pemberitahuan terlebih dahulu.</li>
+    </ul>
+
+    <h2>Chat, laporan, dan blokir</h2>
+    <ul>
+      <li>Dilarang menipu, melecehkan, mengancam, atau mengirim spam lewat chat.</li>
+      <li>Gunakan tombol <strong>Laporkan</strong> pada barang atau pengguna yang
+      melanggar, dan tombol <strong>Blokir</strong> di chat untuk menghentikan
+      pesan dari pengguna tertentu.</li>
+      <li>Admin dapat menindak laporan, termasuk menyembunyikan barang.</li>
+    </ul>
+
+    <h2>Pembayaran dan komisi</h2>
+    <ul>
+      <li>Pembayaran saat ini <strong>manual</strong>: pembeli mentransfer total
+      pesanan (harga barang + ongkir + biaya pengemasan) ke rekening pemilik yang
+      ditampilkan di aplikasi dengan berita transfer berisi kode pesanan.</li>
+      <li>Admin mengonfirmasi uang masuk, mengambil komisi <strong>10% dari harga
+      barang</strong>, lalu meneruskan <strong>90% harga barang + ongkir + biaya
+      pengemasan</strong> ke rekening pencairan penjual. Ongkir dan biaya
+      pengemasan tidak dipotong komisi.</li>
+      <li>Belum ada pembayaran otomatis, escrow, atau jaminan uang kembali dari
+      sistem. Jangan transfer ke rekening lain di luar yang ditampilkan aplikasi
+      untuk pesananmu, dan periksa nama penerima sebelum transfer.</li>
+      <li>Penjual mengirim barang hanya setelah admin mengonfirmasi pembayaran,
+      lalu mengisi nomor resi yang asli.</li>
+    </ul>
+
+    <h2>Pengiriman</h2>
+    <p>Pengiriman dilakukan manual oleh penjual lewat jasa kirim yang dipilih.
+    Ongkir diisi/dikonfirmasi manual saat pesan; belum ada hitung ongkir otomatis.
+    Risiko kerusakan atau kehilangan selama pengiriman diselesaikan antara
+    pembeli dan penjual dengan bantuan admin sebisa mungkin.</p>
+
+    <h2>Pembatalan dan pengembalian</h2>
+    <p>Pembatalan dan pengembalian dana diselesaikan manual lewat admin berdasarkan
+    bukti transfer dan keadaan barang. Bila pesanan dibatalkan atau dana
+    dikembalikan, komisi yang sudah tercatat dibalik.</p>
+
+    <h2>Penghapusan akun</h2>
+    <p>Kamu bisa menghapus akun kapan pun lewat Profil &gt; Hapus Akun, atau baca
+    <a href="#/hapus-akun">halaman Hapus Akun</a>. Akun dengan pesanan yang belum
+    selesai harus menuntaskan pesanannya dulu.</p>
+
+    <h2>Perubahan syarat</h2>
+    <p>Syarat ini dapat diperbarui. Versi terbaru selalu tampil di halaman ini dan
+    pengguna dapat diminta menyetujui lagi sebelum menjual atau chat.</p>`);
+}
+
+function renderDeleteAccountPage() {
+  legalShell("Hapus Akun", `
+    <h2>Cara menghapus akun dari aplikasi</h2>
+    <ol>
+      <li>Masuk ke akunmu.</li>
+      <li>Buka <strong>Profil</strong>, gulir ke bagian <strong>Hapus Akun</strong>.</li>
+      <li>Ketik <strong>HAPUS</strong>, centang pernyataan paham, lalu tekan
+      <strong>Hapus Akun Saya Permanen</strong>.</li>
+    </ol>
+
+    <h2>Yang dihapus</h2>
+    <ul>
+      <li>Akun login dan profil (email, nama tampilan, kota, nomor WhatsApp).</li>
+      <li>Barang jualan yang belum pernah dipesan, beserta fotonya.</li>
+      <li>Chat, penawaran, favorit, daftar blokir, dan rekening pencairan.</li>
+      <li>Alamat tujuan pada pesanan selesai dianonimkan.</li>
+    </ul>
+
+    <h2>Yang dipertahankan</h2>
+    <p>Catatan transaksi yang sudah selesai (barang, jumlah, komisi) dipertahankan
+    untuk pihak lain dan pembukuan, tanpa nama, alamat, dan rekeningmu. Barang
+    yang pernah dipesan disembunyikan dari katalog.</p>
+
+    <h2>Syarat</h2>
+    <p>Akun dengan pesanan yang belum selesai tidak bisa dihapus sampai pesanan
+    itu selesai atau dibatalkan, agar uang dan barang pihak lain tidak
+    menggantung. Akun admin tidak bisa menghapus dirinya sendiri.</p>
+
+    <h2>Tidak bisa masuk akun?</h2>
+    <p>Coba <a href="#/lupa-kata-sandi">lupa kata sandi</a> dulu. Bila tetap tidak
+    bisa, hubungi admin lewat chat di aplikasi dari akun lain atau lewat penjual
+    yang pernah bertransaksi denganmu, sebutkan email akun yang ingin dihapus.
+    Admin akan memverifikasi kepemilikan sebelum menghapus. Jangan kirim kata
+    sandi atau kode OTP ke siapa pun.</p>
+
+    ${session?.user
+      ? `<div class="actions"><a class="btn danger" href="#/profil">Ke Profil untuk Hapus Akun</a></div>`
+      : `<div class="actions"><a class="btn" href="#/masuk">Masuk Dulu</a></div>`}`);
+}
+
 
 async function render() {
   const { segments, params } = routeParts();
@@ -1981,6 +2560,9 @@ async function render() {
     else if (page === "pesan" && id) await renderCheckout(id);
     else if (page === "pesanan") await renderOrders();
     else if (page === "admin") await renderAdmin();
+    else if (page === "privasi") renderPrivacy();
+    else if (page === "syarat") renderTerms();
+    else if (page === "hapus-akun") renderDeleteAccountPage();
     else {
       app.innerHTML = `<section class="state-card"><h1>Halaman tidak ditemukan</h1>
         <a class="btn" href="#/">Beranda</a></section>`;
@@ -1992,6 +2574,40 @@ async function render() {
       <a class="btn" href="#/">Kembali ke Beranda</a></section>`;
   }
   app.focus({ preventScroll: true });
+  refreshInstallButtons();
+}
+
+// Tombol Install PWA: tampil hanya bila browser mendukung pemasangan.
+let deferredInstallPrompt = null;
+function refreshInstallButtons() {
+  document.querySelectorAll(".install-app").forEach((button) => {
+    button.hidden = !deferredInstallPrompt;
+  });
+}
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  refreshInstallButtons();
+});
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  refreshInstallButtons();
+  toast("PRELOVED MARKET terpasang. Buka dari layar utama HP-mu.");
+});
+document.addEventListener("click", async (event) => {
+  if (!event.target.closest(".install-app") || !deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice.catch(() => null);
+  deferredInstallPrompt = null;
+  refreshInstallButtons();
+});
+
+// Service worker: hanya di https/localhost, tidak meng-cache data Supabase.
+if ("serviceWorker" in navigator
+    && (location.protocol === "https:" || location.hostname === "localhost")) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
+  });
 }
 
 window.addEventListener("hashchange", render);

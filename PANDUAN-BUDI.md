@@ -214,3 +214,24 @@ di SQL Editor.
    beranda dan katalog dengan tulisan **Habis / Terjual**, di bawah
    barang yang masih tersedia. Pembeli tetap bisa membuka detailnya
    dan chat, tetapi tidak bisa memesan lagi.
+
+## Persiapan Play Store (bagian gratis)
+
+1. **Install aplikasi dari Chrome**: buka situs, tekan **Install Aplikasi**
+   bila tombolnya muncul (di beranda/atas). Bila tidak muncul, pakai menu
+   Chrome ⋮ > **Tambahkan ke layar utama / Install aplikasi**.
+2. **Laporkan**: di detail barang ada **Laporkan Barang** dan **Laporkan
+   Penjual**; di chat ada **Laporkan** pengguna. Laporan masuk ke Panel
+   Admin > **Laporan Pengguna**; dari sana barang bisa disembunyikan dan
+   laporan ditandai selesai.
+3. **Blokir**: di chat tekan **Blokir Pengguna**. Orang yang diblokir tidak
+   bisa chat, kirim pesan, atau membuat penawaran kepadamu. Daftar blokir
+   dan tombol buka blokir ada di **Profil**.
+4. **Hapus akun**: **Profil** > gulir ke **Hapus Akun**, ketik **HAPUS**,
+   centang, lalu tekan tombolnya. Permanen. Akun admin dan akun dengan
+   pesanan belum selesai tidak bisa dihapus.
+5. Halaman **Kebijakan Privasi**, **Syarat Penggunaan**, dan **Hapus Akun**
+   ada di tautan bawah situs.
+6. Fitur laporan/blokir/hapus akun aktif penuh setelah
+   `supabase/migration-laporan-blokir.sql` dijalankan sekali di Supabase
+   SQL Editor. Sebelum itu situs menampilkan pesan perlu update database.

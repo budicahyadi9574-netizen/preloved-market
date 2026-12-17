@@ -5,9 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="PRELOVED MARKET — marketplace barang bekas Indonesia. Barang Tak Terpakai, Jadi Rezeki!">
   <meta name="theme-color" content="#047857">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="PRELOVED">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.svg">
   <title>PRELOVED MARKET — Barang Tak Terpakai, Jadi Rezeki!</title>
   <link rel="icon" href="logo.svg?v=original-20261217" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=terjual-20261217">
+  <link rel="stylesheet" href="styles.css?v=playstore-20261217">
 </head>
 <body>
   <header class="topbar">
@@ -20,6 +26,7 @@
       <a href="#/katalog">Katalog</a>
       <a href="#/jual">Jual Barang</a>
       <a href="#/chat">Chat</a>
+      <button class="btn small ghost install-app" type="button" hidden>⬇ Install</button>
       <a href="#/akun" id="nav-account">Masuk</a>
     </nav>
   </header>
@@ -33,6 +40,13 @@
     <section class="state-card"><h1>Memuat PRELOVED MARKET…</h1></section>
   </main>
 
+  <footer class="site-footer">
+    <strong>PRELOVED MARKET</strong> · Serang, Banten<br>
+    <a href="#/privasi">Kebijakan Privasi</a> ·
+    <a href="#/syarat">Syarat Penggunaan</a> ·
+    <a href="#/hapus-akun">Hapus Akun</a>
+  </footer>
+
   <nav class="bottomnav" aria-label="Navigasi bawah">
     <a href="#/">Beranda</a>
     <a href="#/katalog">Katalog</a>
@@ -44,6 +58,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="config.js?v=supabase-20261217"></script>
-  <script type="module" src="app.js?v=terjual-20261217"></script>
+  <script type="module" src="app.js?v=playstore-20261217"></script>
 </body>
 </html>

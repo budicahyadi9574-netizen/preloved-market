@@ -123,3 +123,25 @@ bisa dibuka publik, tombol pesan nonaktif, chat/favorit tetap bisa.
 Draft/hidden tetap privat. Database yang sudah terpasang perlu
 menjalankan `supabase/migration-barang-terjual.sql` sekali di SQL
 Editor agar listing `sold` bisa dibaca publik.
+
+## Persiapan Play Store (bagian gratis)
+
+- **PWA**: `manifest.webmanifest` (start_url/scope relatif, jalan di subpath
+  GitHub Pages maupun domain nanti), ikon 192/512 + maskable dari logo asli
+  (`icons/*.svg` untuk situs; `icons/*.png` salinan lokal untuk paket Play
+  nanti), `sw.js` network-first untuk HTML/JS/CSS dan tidak meng-cache data
+  Supabase/API, tombol **Install Aplikasi** bila browser mendukung.
+- **Halaman legal**: `#/privasi`, `#/syarat`, `#/hapus-akun`, tautan di footer.
+- **Laporan & blokir**: tombol Laporkan di detail barang dan chat, tombol
+  Blokir/Buka Blokir di chat, daftar blokir di Profil, daftar laporan di
+  Panel Admin (sembunyikan barang, tandai ditinjau/selesai). Blokir
+  ditegakkan policy + trigger database.
+- **Persetujuan syarat**: checkbox wajib saat daftar; pengguna lama diminta
+  menyetujui sebelum pertama menjual/chat; waktu persetujuan dicatat server
+  di `profiles.terms_accepted_at`.
+- **Hapus akun**: Profil > Hapus Akun (ketik HAPUS + centang) lewat RPC
+  `delete_my_account()`; pesanan belum selesai dan akun admin ditahan.
+  Catatan transaksi selesai dipertahankan teranonimkan.
+- Database yang sudah terpasang perlu menjalankan
+  `supabase/migration-laporan-blokir.sql` sekali di SQL Editor. Sebelum itu
+  frontend menampilkan pesan perlu update database, bukan error mentah.
