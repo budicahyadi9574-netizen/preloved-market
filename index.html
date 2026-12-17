@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.svg">
   <title>PRELOVED MARKET — Barang Tak Terpakai, Jadi Rezeki!</title>
   <link rel="icon" href="logo.svg?v=original-20261217" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=playstore-20261217">
+  <link rel="stylesheet" href="styles.css?v=bannerfix-20261217-1605">
 </head>
 <body>
   <header class="topbar">
@@ -32,8 +32,8 @@
   </header>
 
   <div id="connection-banner" class="connection-banner" hidden>
-    <strong>Belum terhubung ke Supabase.</strong>
-    <span>Katalog masih kosong dan akun belum bisa dipakai. Isi <code>config.js</code> dengan Project URL dan publishable key Supabase, lalu muat ulang halaman. Panduan lengkap ada di <code>PANDUAN-BUDI.md</code>.</span>
+    <strong>Koneksi ke server belum siap.</strong>
+    <span>Muat ulang halaman beberapa saat lagi.</span>
   </div>
 
   <main id="app" tabindex="-1" aria-live="polite">
@@ -57,7 +57,17 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="config.js?v=supabase-20261217"></script>
-  <script type="module" src="app.js?v=playstore-20261217"></script>
+  <script src="config.js?v=bannerfix-20261217-1605"></script>
+  <script>
+    // Sembunyikan banner sebelum aplikasi dimuat bila koneksi sudah terisi,
+    // supaya tidak muncul kedip/banner sisa cache.
+    (function () {
+      var c = window.PRELOVED_CONFIG || {};
+      var ready = Boolean(c.supabaseUrl && c.supabaseUrl.trim()
+        && c.supabasePublishableKey && c.supabasePublishableKey.trim());
+      document.querySelector("#connection-banner").hidden = ready;
+    })();
+  </script>
+  <script type="module" src="app.js?v=bannerfix-20261217-1605"></script>
 </body>
 </html>

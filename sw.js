@@ -3,7 +3,7 @@
 // network-first agar versi lama tidak terjebak; hanya aset statis aman
 // (ikon, logo) yang cache-first.
 
-const CACHE = "preloved-static-v1-playstore-20261217";
+const CACHE = "preloved-static-v2-bannerfix-20261217-1605";
 const PRECACHE = [
   "./",
   "./index.html",
@@ -47,6 +47,10 @@ self.addEventListener("fetch", (event) => {
   // Lintas origin (CDN Supabase JS, foto storage, API) tidak diutak-atik.
   if (url.origin !== self.location.origin) return;
   if (isApiOrData(url)) return;
+  // config.js TIDAK PERNAH di-cache: versi kosong lama dari cache pernah
+  // membuat banner "belum terhubung" muncul padahal server sudah terhubung.
+  // Biarkan browser mengambilnya langsung dari jaringan.
+  if (url.pathname.endsWith("/config.js")) return;
 
   const isNavigation = request.mode === "navigate";
   const isCode = /\.(?:html|js|css|webmanifest|json)$/.test(url.pathname)

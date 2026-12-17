@@ -67,6 +67,9 @@ let blocksReady = false;
 const app = document.querySelector("#app");
 const banner = document.querySelector("#connection-banner");
 const toastEl = document.querySelector("#toast");
+// Banner hanya untuk config yang benar-benar kosong; sembunyikan sebelum
+// render apa pun bila koneksi sudah terisi.
+banner.hidden = configured;
 
 export function commissionFor(price) {
   const itemPrice = Math.max(0, Math.round(Number(price) || 0));
@@ -223,6 +226,24 @@ function termsAccepted() {
     || localStorage.getItem("preloved-terms-accepted") === TERMS_VERSION;
 }
 
+// Catat persetujuan syarat ke database (atau perangkat bila migration
+// belum jalan). Mengembalikan true bila tercatat.
+async function recordTermsAcceptance() {
+  const { data, error } = await supabase.rpc("accept_terms", { p_version: TERMS_VERSION });
+  if (error && !isMissingFeatureTable(error)) {
+    toast(error.message);
+    return false;
+  }
+  if (error) {
+    localStorage.setItem("preloved-terms-accepted", TERMS_VERSION);
+    toast("Persetujuan tercatat di perangkat ini.");
+  } else if (profile) {
+    profile.terms_accepted_at = data;
+    profile.terms_version = TERMS_VERSION;
+  }
+  return true;
+}
+
 // Gerbang persetujuan syarat sebelum pertama menjual/chat.
 async function ensureTerms(actionLabel = "melanjutkan") {
   if (!session?.user) return false;
@@ -263,18 +284,9 @@ async function ensureTerms(actionLabel = "melanjutkan") {
     });
     accept.addEventListener("click", async () => {
       accept.disabled = true;
-      const { data, error } = await supabase.rpc("accept_terms", { p_version: TERMS_VERSION });
-      if (error && !isMissingFeatureTable(error)) {
-        toast(error.message);
+      if (!await recordTermsAcceptance()) {
         accept.disabled = false;
         return;
-      }
-      if (error) {
-        localStorage.setItem("preloved-terms-accepted", TERMS_VERSION);
-        toast("Persetujuan tercatat di perangkat ini. Pencatatan di database aktif setelah update database dijalankan.");
-      } else if (profile) {
-        profile.terms_accepted_at = data;
-        profile.terms_version = TERMS_VERSION;
       }
       overlay.remove();
       resolve(true);
@@ -416,7 +428,7 @@ function go(path) {
 
 function requireConnection() {
   if (configured) return true;
-  toast("Supabase belum terhubung. Isi config.js dulu sesuai PANDUAN-BUDI.md.");
+  toast("Koneksi ke server belum siap. Muat ulang halaman beberapa saat lagi.");
   return false;
 }
 
@@ -803,7 +815,7 @@ function authShell(title, inner) {
         <img class="auth-logo" src="logo.svg?v=original-20261217" alt="" width="112" height="112">
         <h1>${esc(title)}</h1>
       </div>
-      ${configured ? "" : `<div class="notice warn"><strong>Belum terhubung ke Supabase.</strong> Form ini belum bisa dipakai sampai config.js diisi.</div>`}
+      ${configured ? "" : `<div class="notice warn"><strong>Koneksi ke server belum siap.</strong> Muat ulang halaman beberapa saat lagi.</div>`}
       ${inner}
     </section>`;
 }
@@ -948,8 +960,8 @@ async function renderSell(editId = "") {
   if (!configured) {
     app.innerHTML = `<section class="panel form-wrap">
       <h1>Jual Barang</h1>
-      <div class="notice warn"><strong>Belum terhubung ke Supabase.</strong>
-      Formulir jual belum bisa menyimpan barang sampai config.js diisi dan schema.sql dijalankan.</div>
+      <div class="notice warn"><strong>Koneksi ke server belum siap.</strong>
+      Muat ulang halaman beberapa saat lagi, lalu coba jual barang kembali.</div>
       <p class="muted">Nanti setiap listing wajib mengisi kondisi, lama pemakaian, deskripsi keadaan, minus/cacat, kelengkapan, dan pernyataan kejujuran.</p>
     </section>`;
     return;
@@ -958,8 +970,23 @@ async function renderSell(editId = "") {
   if (!editId && !await ensureTerms("menjual barang")) {
     app.innerHTML = `<section class="state-card"><h1>Syarat belum disetujui</h1>
       <p class="muted">Untuk menjual barang, kamu perlu menyetujui
-      <a href="#/syarat">Syarat Penggunaan</a> dan <a href="#/privasi">Kebijakan Privasi</a> dulu.</p>
-      <a class="btn orange" href="#/jual">Coba Lagi</a></section>`;
+      <a href="#/syarat">Syarat Penggunaan</a> dan <a href="#/privasi">Kebijakan Privasi</a> dulu.
+      Intinya: tulis keadaan barang dengan jujur, dilarang menjual barang ilegal
+      atau menipu, pembayaran masih transfer manual ke rekening pemilik dengan
+      komisi 10% dari harga barang.</p>
+      <label class="check" style="text-align:left;margin:16px 0">
+        <input type="checkbox" id="terms-page-check">
+        <span>Saya sudah membaca dan menyetujui Syarat Penggunaan dan Kebijakan Privasi.</span></label>
+      <button class="btn orange" id="terms-page-accept" type="button" disabled>Setuju &amp; Lanjut Jual</button>
+      </section>`;
+    const termsCheck = document.querySelector("#terms-page-check");
+    const termsAccept = document.querySelector("#terms-page-accept");
+    termsCheck.addEventListener("change", () => { termsAccept.disabled = !termsCheck.checked; });
+    termsAccept.addEventListener("click", async () => {
+      termsAccept.disabled = true;
+      if (await recordTermsAcceptance()) renderSell();
+      else termsAccept.disabled = false;
+    });
     return;
   }
 
@@ -2606,7 +2633,9 @@ document.addEventListener("click", async (event) => {
 if ("serviceWorker" in navigator
     && (location.protocol === "https:" || location.hostname === "localhost")) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
+    navigator.serviceWorker.register("sw.js", { scope: "./", updateViaCache: "none" })
+      .then((registration) => registration.update())
+      .catch(() => {});
   });
 }
 
@@ -2616,6 +2645,6 @@ initSupabase()
   .catch((error) => {
     console.error(error);
     banner.hidden = false;
-    banner.innerHTML = `<strong>Koneksi Supabase gagal dimuat.</strong><span>${esc(error.message)}</span>`;
+    banner.innerHTML = `<strong>Koneksi ke server belum siap.</strong><span>Muat ulang halaman beberapa saat lagi.</span>`;
   })
   .finally(render);
