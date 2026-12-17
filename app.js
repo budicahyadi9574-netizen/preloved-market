@@ -2637,14 +2637,39 @@ document.addEventListener("click", async (event) => {
   refreshInstallButtons();
 });
 
-// Service worker: hanya di https/localhost, tidak meng-cache data Supabase.
+// Service worker: SEMENTARA TIDAK didaftarkan. Service worker lama
+// menyajikan index/app lama dari Cache Storage sehingga banner
+// "Koneksi ke server belum siap" terus muncul di HP pengguna walau
+// server terhubung dan cache Chrome biasa sudah dihapus. Di sini
+// registrasi lama dipaksa update (sw.js sekarang kill switch),
+// di-unregister, semua Cache Storage dihapus, lalu halaman dimuat
+// ulang sekali agar bersih dari kendali service worker lama.
+// Manifest tetap ada; install PWA mungkin menunggu sampai service
+// worker sehat dipasang lagi nanti.
 if ("serviceWorker" in navigator
     && (location.protocol === "https:" || location.hostname === "localhost")) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("sw.js", { scope: "./", updateViaCache: "none" })
-      .then((registration) => registration.update())
-      .catch(() => {});
-  });
+  (async () => {
+    try {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      let cacheKeys = [];
+      if ("caches" in window) cacheKeys = await caches.keys();
+      if (!registrations.length && !cacheKeys.length) return;
+      await Promise.all(registrations.map(async (registration) => {
+        try { await registration.update(); } catch { /* abaikan */ }
+        try { await registration.unregister(); } catch { /* abaikan */ }
+      }));
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((key) => caches.delete(key)));
+      }
+      let alreadyReloaded = false;
+      try {
+        alreadyReloaded = sessionStorage.getItem("preloved-sw-cleaned") === "1";
+        sessionStorage.setItem("preloved-sw-cleaned", "1");
+      } catch { /* sessionStorage bisa ditolak; tetap muat ulang sekali */ }
+      if (!alreadyReloaded) location.reload();
+    } catch { /* pembersihan gagal tidak boleh mengganggu aplikasi */ }
+  })();
 }
 
 window.addEventListener("hashchange", render);
