@@ -29,6 +29,26 @@ const SHIPPING_PAYERS = {
   seller: "Gratis ongkir (ditanggung penjual)",
   negotiable: "Ongkir nego di chat",
 };
+const OWNER_BANK = {
+  bank: "BCA",
+  number: "5411180035",
+  holder: "Budi Cahyadi",
+};
+const PAYMENT_STATUSES = {
+  menunggu_transfer: "Menunggu transfer pembeli",
+  manual_pending: "Menunggu transfer pembeli",
+  menunggu_konfirmasi_admin: "Menunggu konfirmasi admin",
+  terkonfirmasi: "Pembayaran terkonfirmasi admin",
+  manual_confirmed: "Pembayaran terkonfirmasi",
+  cancelled: "Dibatalkan",
+  refunded: "Refund",
+};
+const PAYOUT_STATUSES = {
+  pending: "Menunggu diteruskan ke penjual",
+  paid: "Sudah diteruskan ke penjual",
+  cancelled: "Dibatalkan",
+  reversed: "Dibalik (batal/refund)",
+};
 const SHIPPING_STATUSES = {
   menunggu_dikemas: "Menunggu dikemas",
   dikemas: "Sudah dikemas",
@@ -99,7 +119,24 @@ export function orderTotals(itemPrice, shippingAmount, packagingFee) {
     shipping,
     packaging,
     total: sim.itemPrice + shipping + packaging,
+    payout: sim.sellerAmount + shipping + packaging,
   };
+}
+
+export function validatePayoutAccount(data) {
+  const errors = [];
+  if ((data.bank_name || "").trim().length < 2) errors.push("Isi nama bank/e-wallet pencairan.");
+  if (!/^[0-9]{5,30}$/.test(String(data.account_number || "").replace(/[\s-]/g, ""))) {
+    errors.push("Nomor rekening harus 5-30 digit angka.");
+  }
+  if ((data.account_holder || "").trim().length < 2) errors.push("Isi nama pemilik rekening.");
+  return errors;
+}
+
+export function maskAccountNumber(number) {
+  const digits = String(number || "").replace(/\D/g, "");
+  if (digits.length <= 4) return digits ? "••••" : "";
+  return `•••• ${digits.slice(-4)}`;
 }
 
 function isMissingShippingColumn(error) {
@@ -308,7 +345,7 @@ async function renderHome() {
     <section class="section panel">
       <h2>Komisi yang jelas</h2>
       <p class="muted">Bila barang terjual lewat pesanan di aplikasi, komisi pemilik adalah <strong>10% dari harga barang</strong> dan penjual menerima <strong>90%</strong>. Ongkir tidak dipotong. Contoh harga ${rupiah(100000)}: komisi ${rupiah(10000)}, penjual menerima ${rupiah(90000)}.</p>
-      <div class="notice warn"><strong>Pembayaran resmi belum terhubung.</strong> Saat ini pesanan hanya mencatat rincian dan status konfirmasi manual. Transfer di luar aplikasi tidak bisa dipotong otomatis oleh sistem.</div>
+      <div class="notice warn"><strong>Pembayaran masih manual lewat rekening pemilik.</strong> Pembeli transfer total ke BCA ${OWNER_BANK.number} a.n. ${OWNER_BANK.holder}, admin mengonfirmasi, komisi 10% harga barang menjadi bagian pemilik, lalu 90% + ongkir + biaya pengemasan diteruskan ke rekening penjual. Belum otomatis: potongan otomatis baru bisa setelah payment gateway/escrow resmi terhubung.</div>
     </section>
     <footer class="footer">PRELOVED MARKET · Serang, Banten<br>Periksa keadaan barang dan sepakati pembayaran dengan aman.</footer>`;
 }
@@ -431,7 +468,10 @@ async function renderDetail(id) {
         <div class="notice">
           Rincian bila terjual lewat pesanan aplikasi: harga barang ${rupiah(sim.itemPrice)},
           komisi pemilik 10% ${rupiah(sim.commission)}, penjual menerima ${rupiah(sim.sellerAmount)}.
-          Ongkir tidak dipotong. Pembayaran resmi belum terhubung, jadi konfirmasi pembayaran masih manual.
+          Ongkir dan biaya pengemasan tidak dipotong. Pembeli transfer total ke rekening pemilik
+          (BCA ${OWNER_BANK.number} a.n. ${OWNER_BANK.holder}), admin mengonfirmasi, lalu
+          ${rupiah(sim.sellerAmount)} + ongkir + biaya pengemasan diteruskan ke rekening penjual.
+          Masih manual, belum terpotong otomatis.
         </div>
 
         <div class="actions">
@@ -439,7 +479,7 @@ async function renderDetail(id) {
             <a class="btn" href="#/jual/${esc(item.id)}">Edit Barang</a>
             <a class="btn ghost" href="#/dashboard">Dashboard Saya</a>` : `
             <button class="btn orange" id="chat-seller" type="button">Chat Penjual</button>
-            <button class="btn" id="create-order" type="button">Buat Pesanan Manual</button>
+            <button class="btn" id="create-order" type="button">Pesan &amp; Bayar Transfer</button>
             <button class="btn ghost" id="favorite" type="button">${isFavorite ? "♥ Tersimpan" : "♡ Favorit"}</button>`}
         </div>
       </div>
@@ -686,7 +726,7 @@ async function renderSell(editId = "") {
             <dt>Komisi pemilik 10%</dt><dd id="sim-commission">${rupiah(commissionFor(item?.price || 0).commission)}</dd>
             <dt>Penjual menerima 90%</dt><dd id="sim-seller">${rupiah(commissionFor(item?.price || 0).sellerAmount)}</dd>
           </dl>
-          <small>Ongkir tidak dipotong. Pembayaran resmi belum terhubung, jadi ini simulasi pencatatan, bukan potongan uang otomatis.</small>
+          <small>Ongkir dan biaya pengemasan tidak dipotong. Pembeli transfer total ke rekening pemilik, admin mengonfirmasi, lalu 90% + ongkir + kemas diteruskan ke rekeningmu. Masih manual, belum otomatis.</small>
         </div>
         <div class="field"><label for="description">Deskripsi barang</label>
           <textarea id="description" name="description">${value("description")}</textarea></div>
@@ -770,6 +810,11 @@ async function renderSell(editId = "") {
           </select>
           <small>Belum ada hitung ongkir otomatis; ongkir diisi/dikonfirmasi manual saat pembeli pesan.</small></div>
 
+        <div class="notice" id="payout-reminder" style="margin-top:16px">
+          <strong>Rekening pencairan:</strong> barang boleh diterbitkan dulu, tetapi pesanan
+          baru bisa dibuat setelah kamu mengisi rekening pencairan di
+          <a href="#/profil">menu Profil</a>. Nomor rekeningmu privat, tidak tampil ke pembeli.
+        </div>
         <div class="field" style="margin-top:16px"><label for="status">Status</label>
           <select id="status" name="status">
             <option value="active" ${item?.status === "active" ? "selected" : ""}>Terbitkan</option>
@@ -908,6 +953,10 @@ async function renderCheckout(listingId) {
       <a class="btn" href="#/dashboard">Dashboard Saya</a></section>`;
     return;
   }
+  let sellerReady = null;
+  const { data: readyData, error: readyError } = await supabase
+    .rpc("seller_ready_for_payment", { p_seller_id: item.seller_id });
+  if (!readyError) sellerReady = readyData === true;
   const methods = item.shipping_methods?.length ? item.shipping_methods : SHIPPING_METHODS;
   const payer = item.shipping_payer || "buyer";
   const totals = orderTotals(item.price, 0, item.packaging_fee || 0);
@@ -919,8 +968,20 @@ async function renderCheckout(listingId) {
       Dikirim dari ${esc(shippingOriginText(item))} ke alamatmu.
       Pengemasan: ${esc(item.packaging_description || "belum dijelaskan penjual")}.
       ${esc(SHIPPING_PAYERS[payer] || "")}.</p>
-      <div class="notice warn"><strong>Pembayaran resmi belum terhubung dan belum ada hitung ongkir otomatis.</strong>
-      Isi ongkir hasil kesepakatan/cek manual ke kurir. Aplikasi hanya mencatat pesanan dan rincian manual.</div>
+      ${sellerReady === false ? `<div class="notice warn"><strong>Penjual belum mengisi rekening pencairan.</strong>
+      Pesanan belum bisa dibuat. Minta penjual melengkapinya di menu Profil, atau tanyakan lewat chat.</div>` : ""}
+      ${sellerReady === null ? `<div class="notice warn"><strong>Migration pembayaran belum dijalankan di Supabase.</strong>
+      Pesanan tetap bisa dicatat, tetapi instruksi transfer dan status pembayaran baru aktif setelah migration dijalankan.</div>` : ""}
+      <div class="notice warn"><strong>Belum ada hitung ongkir otomatis.</strong>
+      Isi ongkir hasil kesepakatan/cek manual ke kurir.</div>
+      <div class="notice">
+        <strong>Cara bayar (manual):</strong> setelah pesanan dibuat, transfer <strong>total</strong> ke
+        <strong>${OWNER_BANK.bank} ${OWNER_BANK.number} a.n. ${OWNER_BANK.holder}</strong> (rekening pemilik),
+        tulis berita transfer kode pesanan yang muncul di menu Pesanan, lalu tekan
+        “Saya Sudah Transfer”. Admin mengonfirmasi uang masuk, komisi 10% harga barang
+        menjadi bagian pemilik, dan sisanya diteruskan ke rekening penjual.
+        Belum terpotong otomatis karena payment gateway resmi belum terhubung.
+      </div>
       <form id="checkout-form" novalidate style="margin-top:16px">
         <div class="two-col">
           <div class="field"><label>Nama penerima *</label>
@@ -960,15 +1021,15 @@ async function renderCheckout(listingId) {
             <dt>Harga barang</dt><dd>${rupiah(totals.itemPrice)}</dd>
             <dt>Ongkir</dt><dd id="co-shipping">${rupiah(totals.shipping)}</dd>
             <dt>Biaya pengemasan</dt><dd>${rupiah(totals.packaging)}</dd>
-            <dt>Total dibayar pembeli</dt><dd id="co-total">${rupiah(totals.total)}</dd>
+            <dt>Total transfer ke rekening pemilik</dt><dd id="co-total">${rupiah(totals.total)}</dd>
             <dt>Komisi pemilik 10% (dari harga barang)</dt><dd>${rupiah(totals.commission)}</dd>
-            <dt>Penjual menerima 90% harga barang</dt><dd>${rupiah(totals.sellerAmount)}</dd>
+            <dt>Diteruskan ke penjual (90% + ongkir + kemas)</dt><dd id="co-payout">${rupiah(totals.payout)}</dd>
           </dl>
           <small>Ongkir dan biaya pengemasan tidak kena komisi.</small>
         </div>
         <div id="checkout-errors" class="notice warn" hidden></div>
         <div class="actions">
-          <button class="btn orange" type="submit">Buat Pesanan Manual</button>
+          <button class="btn orange" type="submit" ${sellerReady === false ? "disabled" : ""}>Buat Pesanan &amp; Lihat Instruksi Transfer</button>
           <a class="btn ghost" href="#/barang/${esc(item.id)}">Batal</a>
         </div>
       </form>
@@ -979,6 +1040,7 @@ async function renderCheckout(listingId) {
     const next = orderTotals(item.price, shippingInput.value, item.packaging_fee || 0);
     document.querySelector("#co-shipping").textContent = rupiah(next.shipping);
     document.querySelector("#co-total").textContent = rupiah(next.total);
+    document.querySelector("#co-payout").textContent = rupiah(next.payout);
   });
 
   document.querySelector("#checkout-form").addEventListener("submit", async (event) => {
@@ -1032,9 +1094,9 @@ async function renderCheckout(listingId) {
     if (orderError) {
       toast(orderError.message);
       submit.disabled = false;
-      submit.textContent = "Buat Pesanan Manual";
+      submit.textContent = "Buat Pesanan & Lihat Instruksi Transfer";
     } else {
-      toast("Pesanan manual tercatat. Lanjutkan kesepakatan pembayaran lewat chat.");
+      toast("Pesanan tercatat. Transfer total ke rekening pemilik sesuai instruksi di menu Pesanan.");
       go("/pesanan");
     }
   });
@@ -1078,7 +1140,15 @@ async function renderDashboard() {
   }
 
   const confirmed = (orders || []).filter((order) =>
-    ["manual_confirmed"].includes(order.payment_status));
+    ["terkonfirmasi", "manual_confirmed"].includes(order.payment_status));
+  const payoutPending = confirmed
+    .filter((order) => order.payout_status === "pending")
+    .reduce((sum, order) => sum + (order.payout_amount
+      || order.seller_amount + order.shipping_amount + (order.packaging_fee || 0)), 0);
+  const payoutPaid = (orders || [])
+    .filter((order) => order.payout_status === "paid")
+    .reduce((sum, order) => sum + (order.payout_amount
+      || order.seller_amount + order.shipping_amount + (order.packaging_fee || 0)), 0);
   const totalSales = confirmed.reduce((sum, order) => sum + order.item_price, 0);
   const totalCommission = confirmed.reduce((sum, order) => sum + order.commission_amount, 0);
   const totalSeller = confirmed.reduce((sum, order) => sum + order.seller_amount, 0);
@@ -1088,9 +1158,11 @@ async function renderDashboard() {
       <h1>Dashboard Penjual</h1>
       ${accountTabs("/dashboard")}
       <div class="stats">
-        <div class="stat">Penjualan terkonfirmasi manual<strong>${rupiah(totalSales)}</strong></div>
+        <div class="stat">Penjualan terkonfirmasi admin<strong>${rupiah(totalSales)}</strong></div>
         <div class="stat">Komisi pemilik 10%<strong>${rupiah(totalCommission)}</strong></div>
         <div class="stat">Penerimaan penjual 90%<strong>${rupiah(totalSeller)}</strong></div>
+        <div class="stat">Menunggu diteruskan ke rekeningmu<strong>${rupiah(payoutPending)}</strong></div>
+        <div class="stat">Sudah diteruskan ke rekeningmu<strong>${rupiah(payoutPaid)}</strong></div>
       </div>
       <div class="section-head"><h2>Barang Saya</h2><a class="btn orange" href="#/jual">+ Jual Barang</a></div>
       ${items?.length ? `<div class="list">${items.map((item) => `
@@ -1150,6 +1222,12 @@ async function renderProfile() {
     return;
   }
   if (!requireLogin()) return;
+  const { data: payoutAccount, error: payoutError } = await supabase
+    .from("seller_payout_accounts")
+    .select("*")
+    .eq("user_id", session.user.id)
+    .maybeSingle();
+  const payoutReady = !payoutError;
   app.innerHTML = `
     <section class="panel form-wrap">
       <h1>Profil Saya</h1>
@@ -1166,6 +1244,35 @@ async function renderProfile() {
           <input name="city" required value="${esc(profile?.city || "Serang")}"></div>
         <button class="btn" type="submit">Simpan Profil</button>
       </form>
+
+      <hr style="border:0;border-top:1px solid var(--line);margin:28px 0">
+      <h2>Rekening Pencairan Penjual</h2>
+      <p class="muted">Ke rekening inilah admin meneruskan hasil penjualanmu:
+      <strong>90% harga barang + ongkir + biaya pengemasan</strong>, setelah pembeli
+      transfer total ke rekening pemilik dan admin mengonfirmasinya.
+      Komisi pemilik 10% hanya dari harga barang.</p>
+      <div class="notice"><strong>Privat:</strong> nomor rekening ini hanya bisa dilihat
+      kamu dan admin untuk payout. Tidak tampil di katalog, detail barang, atau ke pembeli.
+      ${payoutAccount ? `Tersimpan: ${esc(payoutAccount.bank_name)} ${esc(maskAccountNumber(payoutAccount.account_number))} a.n. ${esc(payoutAccount.account_holder)}.` : "Belum diisi — pesanan atas barangmu belum bisa dibuat sampai rekening ini lengkap."}</div>
+      ${payoutReady ? `
+      <form id="payout-form" style="margin-top:16px">
+        <div class="two-col">
+          <div class="field"><label>Nama bank / e-wallet *</label>
+            <input name="bank_name" required placeholder="Contoh: BCA, BRI, DANA"
+              value="${esc(payoutAccount?.bank_name || "")}"></div>
+          <div class="field"><label>Nomor rekening *</label>
+            <input name="account_number" required inputmode="numeric" autocomplete="off"
+              placeholder="Hanya angka" value="${esc(payoutAccount?.account_number || "")}"></div>
+        </div>
+        <div class="field"><label>Nama pemilik rekening *</label>
+          <input name="account_holder" required placeholder="Sesuai nama di rekening"
+            value="${esc(payoutAccount?.account_holder || "")}">
+          <small>Pastikan benar. Salah nomor/nama bisa membuat payout tertunda.</small></div>
+        <div id="payout-errors" class="notice warn" hidden></div>
+        <button class="btn orange" type="submit">Simpan Rekening Pencairan</button>
+      </form>` : `
+      <div class="notice warn"><strong>Migration pembayaran belum dijalankan di Supabase.</strong>
+      Form rekening aktif setelah migration-pembayaran.sql dijalankan.</div>`}
     </section>`;
   bindLogout();
   document.querySelector("#profile-form").addEventListener("submit", async (event) => {
@@ -1180,6 +1287,31 @@ async function renderProfile() {
     else {
       await loadProfileAndFavorites();
       toast("Profil tersimpan.");
+    }
+  });
+  document.querySelector("#payout-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const payload = {
+      user_id: session.user.id,
+      bank_name: String(data.get("bank_name") || "").trim(),
+      account_number: String(data.get("account_number") || "").replace(/[\s-]/g, ""),
+      account_holder: String(data.get("account_holder") || "").trim(),
+    };
+    const errors = validatePayoutAccount(payload);
+    const errorBox = document.querySelector("#payout-errors");
+    if (errors.length) {
+      errorBox.hidden = false;
+      errorBox.innerHTML = `<strong>Periksa lagi:</strong><br>${errors.map(esc).join("<br>")}`;
+      return;
+    }
+    const { error } = await supabase
+      .from("seller_payout_accounts")
+      .upsert(payload);
+    if (error) toast(error.message);
+    else {
+      toast("Rekening pencairan tersimpan privat.");
+      render();
     }
   });
 }
@@ -1361,17 +1493,36 @@ async function renderOrders() {
     `)
     .order("created_at", { ascending: false });
 
+  const isAdmin = profile?.role === "admin";
+  let payoutAccounts = {};
+  if (isAdmin && orders?.length) {
+    const { data: accounts } = await supabase
+      .from("seller_payout_accounts")
+      .select("*")
+      .in("user_id", [...new Set(orders.map((o) => o.seller_id))]);
+    payoutAccounts = Object.fromEntries((accounts || []).map((a) => [a.user_id, a]));
+  }
+
   app.innerHTML = `
     <section>
       <h1>Pesanan</h1>
       ${accountTabs("/pesanan")}
-      <div class="notice warn"><strong>Pembayaran resmi belum terhubung.</strong>
-      Status di sini adalah pencatatan konfirmasi manual, bukan bukti uang sudah masuk atau terpotong otomatis.</div>
+      <div class="notice warn"><strong>Pembayaran manual lewat rekening pemilik.</strong>
+      Pembeli transfer total ke ${OWNER_BANK.bank} ${OWNER_BANK.number} a.n. ${OWNER_BANK.holder},
+      admin mengonfirmasi, lalu 90% harga barang + ongkir + kemas diteruskan ke rekening penjual.
+      Belum terpotong otomatis; potongan otomatis baru bisa setelah payment gateway resmi terhubung.</div>
       ${error ? `<p class="notice warn">${esc(error.message)}</p>` : ""}
       <div class="list" style="margin-top:16px">
       ${orders?.length ? orders.map((order) => {
         const isSeller = order.seller_id === session.user.id;
         const isBuyer = order.buyer_id === session.user.id;
+        const payoutAmount = order.payout_amount
+          || order.seller_amount + order.shipping_amount + (order.packaging_fee || 0);
+        const totalAmount = order.total_amount
+          || orderTotals(order.item_price, order.shipping_amount, order.packaging_fee || 0).total;
+        const reference = order.transfer_reference
+          || `PM-${String(order.id).replaceAll("-", "").slice(0, 8).toUpperCase()}`;
+        const sellerAccount = payoutAccounts[order.seller_id];
         return `<article class="list-item">
           <div>
             <h3>${esc(order.listing?.title || "Barang")}</h3>
@@ -1385,10 +1536,32 @@ async function renderOrders() {
               <dt>Penjual menerima 90%</dt><dd>${rupiah(order.seller_amount)}</dd>
               <dt>Ongkir</dt><dd>${rupiah(order.shipping_amount)} (tidak dipotong)</dd>
               <dt>Biaya pengemasan</dt><dd>${rupiah(order.packaging_fee || 0)}</dd>
-              <dt>Total pesanan</dt><dd><strong>${rupiah(order.total_amount || orderTotals(order.item_price, order.shipping_amount, order.packaging_fee || 0).total)}</strong></dd>
-              <dt>Status</dt><dd>${esc(order.status)} · ${esc(order.payment_status)} · payout ${esc(order.payout_status)}</dd>
+              <dt>Total transfer pembeli</dt><dd><strong>${rupiah(totalAmount)}</strong></dd>
+              <dt>Diteruskan ke penjual</dt><dd><strong>${rupiah(payoutAmount)}</strong> (90% + ongkir + kemas)</dd>
+              <dt>Status pembayaran</dt><dd>${esc(PAYMENT_STATUSES[order.payment_status] || order.payment_status)}</dd>
+              <dt>Status payout</dt><dd>${esc(PAYOUT_STATUSES[order.payout_status] || order.payout_status)}</dd>
               <dt>Pengiriman</dt><dd>${esc(SHIPPING_STATUSES[order.shipping_status] || "Menunggu dikemas")}${order.shipping_method ? ` · ${esc(order.shipping_method)}` : ""}${order.tracking_number ? ` · resi ${esc(order.tracking_number)}` : ""}</dd>
             </dl>
+            ${isBuyer && ["menunggu_transfer", "manual_pending"].includes(order.payment_status) ? `
+            <div class="notice" style="margin:10px 0">
+              <strong>Instruksi transfer:</strong> transfer <strong>${rupiah(totalAmount)}</strong> ke
+              <strong>${OWNER_BANK.bank} ${OWNER_BANK.number} a.n. ${OWNER_BANK.holder}</strong>,
+              berita transfer <strong>${esc(reference)}</strong>. Setelah transfer, tekan
+              “Saya Sudah Transfer” di bawah. Barang dikirim setelah admin mengonfirmasi uang masuk.
+            </div>` : ""}
+            ${isBuyer && order.payment_status === "menunggu_konfirmasi_admin" ? `
+            <div class="notice" style="margin:10px 0">Transfermu sedang menunggu konfirmasi admin
+            (berita <strong>${esc(reference)}</strong>).${order.payment_proof_note ? ` Catatanmu: ${esc(order.payment_proof_note)}` : ""}</div>` : ""}
+            ${isSeller && !["cancelled", "refunded"].includes(order.payment_status) ? `
+            <div class="notice" style="margin:10px 0">Pembeli transfer ke rekening pemilik.
+            Setelah admin mengonfirmasi, <strong>${rupiah(payoutAmount)}</strong> diteruskan ke rekening
+            pencairanmu. Kemas/kirim barang setelah status pembayaran terkonfirmasi.</div>` : ""}
+            ${isAdmin && sellerAccount ? `
+            <div class="notice" style="margin:10px 0"><strong>Rekening payout penjual (khusus admin):</strong>
+            ${esc(sellerAccount.bank_name)} ${esc(sellerAccount.account_number)}
+            a.n. ${esc(sellerAccount.account_holder)} · transfer ${rupiah(payoutAmount)}</div>` : ""}
+            ${isAdmin && !sellerAccount && !["cancelled", "refunded"].includes(order.payment_status) ? `
+            <div class="notice warn" style="margin:10px 0">Penjual belum mengisi rekening pencairan.</div>` : ""}
             ${order.recipient_name ? `
             <div class="notice" style="margin:10px 0">
               <strong>Dikirim ke:</strong> ${esc(order.recipient_name)} (${esc(order.recipient_phone)})<br>
@@ -1427,9 +1600,19 @@ async function renderOrders() {
             </form>` : ""}
           </div>
           <div class="actions" style="margin:0">
-            ${isSeller && order.payment_status === "manual_pending" ? `
-              <button class="btn small" data-confirm-order="${esc(order.id)}" type="button">Konfirmasi Dibayar Manual</button>` : ""}
-            ${(isBuyer || isSeller) && !["cancelled", "refunded"].includes(order.payment_status) ? `
+            ${isBuyer && ["menunggu_transfer", "manual_pending"].includes(order.payment_status) ? `
+              <form class="inline-form" data-mark-paid-form="${esc(order.id)}">
+                <input name="payment_proof_note" maxlength="300"
+                  placeholder="Catatan bukti transfer (opsional): bank pengirim, jam, nama">
+                <button class="btn small orange" type="submit">Saya Sudah Transfer</button>
+              </form>` : ""}
+            ${isAdmin && ["menunggu_konfirmasi_admin", "menunggu_transfer", "manual_pending"].includes(order.payment_status) ? `
+              <button class="btn small" data-confirm-order="${esc(order.id)}" type="button">Admin: Konfirmasi Uang Masuk</button>` : ""}
+            ${isAdmin && ["terkonfirmasi", "manual_confirmed"].includes(order.payment_status)
+              && order.payout_status === "pending" ? `
+              <button class="btn small orange" data-payout-order="${esc(order.id)}" type="button">Admin: Tandai Payout ke Penjual Selesai</button>` : ""}
+            ${(isBuyer || isSeller) && ["menunggu_transfer", "menunggu_konfirmasi_admin", "manual_pending"].includes(order.payment_status)
+              && order.shipping_status !== "dikirim" ? `
               <button class="btn small ghost" data-cancel-order="${esc(order.id)}" type="button">Batalkan</button>` : ""}
             ${isBuyer && order.shipping_status === "dikirim" ? `
               <button class="btn small" data-complete-order="${esc(order.id)}" type="button">Barang Diterima</button>` : ""}
@@ -1445,13 +1628,32 @@ async function renderOrders() {
     if (updateError) toast(updateError.message);
     else render();
   };
+  document.querySelectorAll("[data-mark-paid-form]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const data = new FormData(form);
+      if (confirm("Pastikan kamu benar-benar sudah transfer total ke rekening pemilik dengan berita kode pesanan.")) {
+        updateOrder(form.dataset.markPaidForm, {
+          payment_status: "menunggu_konfirmasi_admin",
+          payment_proof_note: String(data.get("payment_proof_note") || "").trim(),
+        });
+      }
+    });
+  });
   document.querySelectorAll("[data-confirm-order]").forEach((button) => {
     button.addEventListener("click", () => {
-      if (confirm("Pastikan uang manual benar-benar sudah diterima sebelum konfirmasi.")) {
+      if (confirm("Pastikan uang benar-benar sudah masuk ke rekening pemilik BCA sebelum konfirmasi.")) {
         updateOrder(button.dataset.confirmOrder, {
-          payment_status: "manual_confirmed",
+          payment_status: "terkonfirmasi",
           status: "dibayar_manual",
         });
+      }
+    });
+  });
+  document.querySelectorAll("[data-payout-order]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (confirm("Pastikan kamu sudah mentransfer 90% harga barang + ongkir + biaya pengemasan ke rekening penjual.")) {
+        updateOrder(button.dataset.payoutOrder, { payout_status: "paid" });
       }
     });
   });
@@ -1521,15 +1723,60 @@ async function renderAdmin() {
     return;
   }
 
-  const [{ data: items }, { data: ledger, error }] = await Promise.all([
+  const [{ data: items }, { data: ledger, error }, { data: adminOrders }] = await Promise.all([
     supabase.from("listings")
       .select("*, seller:profiles!listings_seller_id_fkey(display_name)")
       .order("created_at", { ascending: false }).limit(100),
     supabase.from("commission_ledger")
       .select("*, order:orders(item_price,payment_status,listing:listings(title))")
       .order("created_at", { ascending: false }).limit(100),
+    supabase.from("orders")
+      .select("*, listing:listings(title), buyer:profiles!orders_buyer_id_fkey(display_name), seller:profiles!orders_seller_id_fkey(display_name)")
+      .order("created_at", { ascending: false }).limit(100),
   ]);
   const total = (ledger || []).reduce((sum, row) => sum + row.amount, 0);
+  const { data: adminAccounts } = adminOrders?.length
+    ? await supabase.from("seller_payout_accounts").select("*")
+        .in("user_id", [...new Set(adminOrders.map((o) => o.seller_id))])
+    : { data: [] };
+  const accountBySeller = Object.fromEntries(
+    (adminAccounts || []).map((a) => [a.user_id, a]));
+  const awaitingConfirm = (adminOrders || []).filter((o) =>
+    ["menunggu_konfirmasi_admin", "menunggu_transfer", "manual_pending"].includes(o.payment_status));
+  const awaitingPayout = (adminOrders || []).filter((o) =>
+    ["terkonfirmasi", "manual_confirmed"].includes(o.payment_status)
+    && o.payout_status === "pending");
+  const payoutOf = (o) => o.payout_amount
+    || o.seller_amount + o.shipping_amount + (o.packaging_fee || 0);
+  const totalOf = (o) => o.total_amount
+    || orderTotals(o.item_price, o.shipping_amount, o.packaging_fee || 0).total;
+  const adminOrderCard = (order, action) => {
+    const account = accountBySeller[order.seller_id];
+    return `<article class="list-item">
+      <div>
+        <h3>${esc(order.listing?.title || "Barang")}</h3>
+        <div class="meta">Pembeli ${esc(order.buyer?.display_name || "")} ·
+          Penjual ${esc(order.seller?.display_name || "")} ·
+          ${new Date(order.created_at).toLocaleString("id-ID")}</div>
+        <dl style="display:grid;grid-template-columns:auto auto;gap:4px 18px;margin:12px 0">
+          <dt>Total transfer pembeli</dt><dd><strong>${rupiah(totalOf(order))}</strong>
+            ke ${OWNER_BANK.bank} ${OWNER_BANK.number} a.n. ${OWNER_BANK.holder}</dd>
+          <dt>Berita transfer</dt><dd><strong>${esc(order.transfer_reference
+            || `PM-${String(order.id).replaceAll("-", "").slice(0, 8).toUpperCase()}`)}</strong></dd>
+          <dt>Komisi pemilik 10%</dt><dd>${rupiah(order.commission_amount)}</dd>
+          <dt>Diteruskan ke penjual</dt><dd><strong>${rupiah(payoutOf(order))}</strong>
+            (90% + ongkir ${rupiah(order.shipping_amount)} + kemas ${rupiah(order.packaging_fee || 0)})</dd>
+          <dt>Status</dt><dd>${esc(PAYMENT_STATUSES[order.payment_status] || order.payment_status)}
+            · payout ${esc(PAYOUT_STATUSES[order.payout_status] || order.payout_status)}</dd>
+          ${order.payment_proof_note ? `<dt>Catatan pembeli</dt><dd>${esc(order.payment_proof_note)}</dd>` : ""}
+          <dt>Rekening penjual</dt><dd>${account
+            ? `${esc(account.bank_name)} ${esc(account.account_number)} a.n. ${esc(account.account_holder)}`
+            : "<strong>Belum diisi penjual</strong>"}</dd>
+        </dl>
+      </div>
+      <div class="actions" style="margin:0">${action(order)}</div>
+    </article>`;
+  };
 
   app.innerHTML = `
     <section>
@@ -1541,7 +1788,26 @@ async function renderAdmin() {
         <div class="stat">Listing tersembunyi<strong>${(items || []).filter((i) => i.status === "hidden").length}</strong></div>
       </div>
 
-      <h2>Moderasi Listing</h2>
+      <div class="notice warn"><strong>Alur manual:</strong> cek mutasi BCA ${OWNER_BANK.number}
+      a.n. ${OWNER_BANK.holder} sesuai berita transfer, konfirmasi, lalu transfer
+      90% + ongkir + kemas ke rekening penjual dan tandai payout selesai.
+      Komisi 10% harga barang tetap di rekening pemilik. Belum otomatis.</div>
+
+      <h2 style="margin-top:28px">Menunggu Konfirmasi Pembayaran (${awaitingConfirm.length})</h2>
+      <div class="list">
+        ${awaitingConfirm.map((order) => adminOrderCard(order, (o) => `
+          <button class="btn small" data-admin-confirm="${esc(o.id)}" type="button">Konfirmasi Uang Masuk</button>`)).join("")
+          || "<p class='muted'>Tidak ada pesanan menunggu konfirmasi.</p>"}
+      </div>
+
+      <h2 style="margin-top:28px">Menunggu Payout ke Penjual (${awaitingPayout.length})</h2>
+      <div class="list">
+        ${awaitingPayout.map((order) => adminOrderCard(order, (o) => `
+          <button class="btn small orange" data-admin-payout="${esc(o.id)}" type="button">Tandai Payout Selesai</button>`)).join("")
+          || "<p class='muted'>Tidak ada payout menunggu.</p>"}
+      </div>
+
+      <h2 style="margin-top:32px">Moderasi Listing</h2>
       <div class="list">
         ${(items || []).map((item) => `<article class="list-item">
           <div><span class="badge">${esc(item.status)}</span>
@@ -1574,6 +1840,29 @@ async function renderAdmin() {
       </div>
     </section>`;
   bindLogout();
+
+  const adminUpdateOrder = async (id, patch) => {
+    const { error: updateError } = await supabase.from("orders").update(patch).eq("id", id);
+    if (updateError) toast(updateError.message);
+    else render();
+  };
+  document.querySelectorAll("[data-admin-confirm]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (confirm("Pastikan uang benar-benar sudah masuk ke rekening pemilik BCA sebelum konfirmasi.")) {
+        adminUpdateOrder(button.dataset.adminConfirm, {
+          payment_status: "terkonfirmasi",
+          status: "dibayar_manual",
+        });
+      }
+    });
+  });
+  document.querySelectorAll("[data-admin-payout]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (confirm("Pastikan kamu sudah mentransfer 90% harga barang + ongkir + biaya pengemasan ke rekening penjual.")) {
+        adminUpdateOrder(button.dataset.adminPayout, { payout_status: "paid" });
+      }
+    });
+  });
 
   const setStatus = async (id, status) => {
     const { error: updateError } = await supabase.from("listings")

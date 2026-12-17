@@ -175,3 +175,23 @@ Komisi tetap 10% harga barang saja.
 
 Database yang sudah terpasang perlu menjalankan
 `supabase/migration-pengiriman.sql` sekali di SQL Editor.
+
+## Pembayaran manual + rekening penjual
+
+1. Penjual mengisi rekening pencairan di menu **Profil** (privat, hanya
+   penjual dan admin yang bisa melihat). Barang boleh diterbitkan dulu,
+   tetapi pesanan baru bisa dibuat setelah rekening ini lengkap.
+2. Pembeli membuat pesanan, lalu transfer **total** (harga barang +
+   ongkir + biaya pengemasan) ke **BCA 5411180035 a.n. Budi Cahyadi**
+   dengan berita transfer kode pesanan, lalu menekan
+   **Saya Sudah Transfer**.
+3. Admin (Budi) mengecek mutasi, menekan **Konfirmasi Uang Masuk** di
+   panel Admin. Komisi 10% harga barang tetap di rekening pemilik.
+4. Admin mentransfer **90% harga barang + ongkir + biaya pengemasan**
+   ke rekening penjual, lalu menekan **Tandai Payout Selesai**.
+5. Penjual mengemas/mengirim setelah pembayaran terkonfirmasi admin.
+
+Ini masih manual, belum terpotong otomatis. Potongan otomatis baru bisa
+setelah payment gateway/escrow resmi terhubung. Database yang sudah
+terpasang perlu menjalankan `supabase/migration-pembayaran.sql` sekali
+di SQL Editor.

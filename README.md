@@ -89,3 +89,15 @@ Komisi tetap 10% harga barang saja.
 
 Database yang sudah terpasang perlu menjalankan
 `supabase/migration-pengiriman.sql` sekali di SQL Editor.
+
+## Pembayaran manual + rekening penjual
+
+Pembeli transfer total (harga barang + ongkir + biaya pengemasan) ke
+rekening pemilik BCA 5411180035 a.n. Budi Cahyadi dengan berita kode
+pesanan, menandai sudah transfer, admin mengonfirmasi uang masuk,
+komisi 10% harga barang menjadi bagian pemilik, lalu admin meneruskan
+90% harga barang + ongkir + biaya pengemasan ke rekening pencairan
+penjual (privat, hanya pemilik + admin) dan menandai payout selesai.
+Ini manual, bukan potongan otomatis; otomatis baru bisa setelah
+payment gateway/escrow resmi terhubung. Database lama perlu menjalankan
+`supabase/migration-pembayaran.sql` sekali di SQL Editor.
