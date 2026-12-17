@@ -63,6 +63,13 @@ let listingsCache = [];
 let favorites = new Set();
 let blockedUsers = new Set();
 let blocksReady = false;
+// Notifikasi dalam aplikasi (migration-notifikasi.sql). null = belum
+// diketahui, true = tabel ada, false = migration belum dijalankan
+// (lonceng disembunyikan, aplikasi tetap jalan normal).
+let notificationsReady = null;
+let unreadNotifCount = 0;
+let notifPollTimer = null;
+let knownNotifIds = null;
 
 const app = document.querySelector("#app");
 const toastEl = document.querySelector("#toast");
@@ -382,6 +389,221 @@ async function toggleBlock(otherUserId, otherName = "pengguna ini") {
   return true;
 }
 
+// ============================================================
+// Notifikasi dalam aplikasi
+// Admin: barang baru dijual, pesanan baru, pembeli mengaku transfer.
+// Penjual & pembeli: pembayaran terkonfirmasi admin.
+// Baris notifikasi dibuat trigger database; frontend hanya membaca
+// dan menandai dibaca. Polling ringan 30 detik saat aplikasi terbuka;
+// ini BUKAN push saat aplikasi tertutup (itu butuh Web Push/VAPID).
+// ============================================================
+
+function updateNotifBadge() {
+  const bell = document.querySelector("#nav-notifications");
+  const badge = document.querySelector("#notif-badge");
+  if (!bell || !badge) return;
+  bell.hidden = !session?.user || notificationsReady === false;
+  badge.hidden = unreadNotifCount <= 0;
+  badge.textContent = unreadNotifCount > 99 ? "99+" : String(unreadNotifCount);
+}
+
+async function fetchNotifications({ announce = false } = {}) {
+  if (!supabase || !session?.user) return null;
+  const { data, error } = await supabase
+    .from("notifications")
+    .select("*")
+    .eq("user_id", session.user.id)
+    .order("created_at", { ascending: false })
+    .limit(50);
+  if (error) {
+    if (isMissingFeatureTable(error)) {
+      notificationsReady = false;
+      unreadNotifCount = 0;
+      updateNotifBadge();
+      return null;
+    }
+    console.error(error);
+    return null;
+  }
+  notificationsReady = true;
+  const rows = data || [];
+  unreadNotifCount = rows.filter((row) => !row.is_read).length;
+  if (knownNotifIds === null) {
+    // Pemuatan pertama: catat yang sudah ada, jangan toast semuanya.
+    knownNotifIds = new Set(rows.map((row) => row.id));
+  } else if (announce) {
+    const fresh = rows.filter((row) => !row.is_read && !knownNotifIds.has(row.id));
+    fresh.slice(0, 3).forEach((row) => {
+      toast(`🔔 ${row.title} — ${row.body}`);
+      showBrowserNotification(row);
+    });
+    rows.forEach((row) => knownNotifIds.add(row.id));
+  } else {
+    rows.forEach((row) => knownNotifIds.add(row.id));
+  }
+  updateNotifBadge();
+  return rows;
+}
+
+function startNotifPolling() {
+  stopNotifPolling();
+  if (!session?.user) return;
+  notifPollTimer = window.setInterval(() => {
+    if (document.visibilityState === "hidden") return;
+    fetchNotifications({ announce: true }).catch(() => {});
+  }, 30000);
+}
+
+function stopNotifPolling() {
+  if (notifPollTimer) window.clearInterval(notifPollTimer);
+  notifPollTimer = null;
+}
+
+// Notifikasi sistem HP/browser saat aplikasi terbuka (perlu izin).
+// Android Chrome mewajibkan lewat service worker, jadi coba itu dulu.
+async function showBrowserNotification(row) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const options = {
+    body: row.body || "",
+    icon: "logo.svg?v=original-20261217",
+    tag: `preloved-${row.id}`,
+    data: { link: row.link || "#/notifikasi" },
+  };
+  try {
+    if ("serviceWorker" in navigator) {
+      const registration = await navigator.serviceWorker.ready;
+      await registration.showNotification(row.title, options);
+      return;
+    }
+    throw new Error("no service worker");
+  } catch {
+    try {
+      const notification = new Notification(row.title, options);
+      notification.onclick = () => {
+        window.focus();
+        go(row.link || "/notifikasi");
+        notification.close();
+      };
+    } catch { /* toast dalam aplikasi sudah tampil */ }
+  }
+}
+
+async function markNotificationRead(id) {
+  if (!supabase || !session?.user) return;
+  const { error } = await supabase
+    .from("notifications")
+    .update({ is_read: true, read_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("user_id", session.user.id);
+  if (!error && unreadNotifCount > 0) {
+    unreadNotifCount -= 1;
+    updateNotifBadge();
+  }
+}
+
+async function markAllNotificationsRead() {
+  if (!supabase || !session?.user) return false;
+  const { error } = await supabase
+    .from("notifications")
+    .update({ is_read: true, read_at: new Date().toISOString() })
+    .eq("user_id", session.user.id)
+    .eq("is_read", false);
+  if (error) {
+    toast(error.message);
+    return false;
+  }
+  unreadNotifCount = 0;
+  updateNotifBadge();
+  return true;
+}
+
+function notifPermissionBlock() {
+  if (!("Notification" in window)) {
+    return `<p class="notice warn">Browser ini tidak mendukung notifikasi sistem.
+      Notifikasi tetap tampil di halaman ini dan lonceng 🔔 selama aplikasi dibuka.</p>`;
+  }
+  if (Notification.permission === "granted") {
+    return `<p class="notice">✅ Notifikasi di HP/browser ini sudah aktif.
+      Selama aplikasi terbuka (atau baru saja dipakai), notifikasi baru akan muncul
+      sebagai pemberitahuan sistem. Bila aplikasi ditutup lama, buka lagi untuk
+      melihat notifikasi yang masuk.</p>`;
+  }
+  if (Notification.permission === "denied") {
+    return `<p class="notice warn">Izin notifikasi ditolak di browser ini.
+      Aktifkan lewat pengaturan situs Chrome: ketuk ikon kunci/gembok di bilah
+      alamat → Izin → Notifikasi → Izinkan, lalu muat ulang halaman ini.</p>`;
+  }
+  return `<div class="notice">Aktifkan notifikasi agar pemberitahuan muncul di HP
+    ini saat ada barang/pesanan baru atau pembayaran terkonfirmasi.
+    <div class="actions"><button class="btn orange" id="notif-enable" type="button">
+    🔔 Aktifkan Notifikasi di HP Ini</button></div></div>`;
+}
+
+async function renderNotifications() {
+  if (!requireLogin()) return;
+  app.innerHTML = `<section class="state-card"><h1>Memuat notifikasi…</h1></section>`;
+  const rows = await fetchNotifications();
+  if (rows === null && notificationsReady === false) {
+    app.innerHTML = `
+      <section class="panel">
+        ${accountTabs("/notifikasi")}
+        <h1>Notifikasi</h1>
+        <p class="notice warn">Fitur notifikasi perlu update database dulu
+        (migration-notifikasi.sql belum dijalankan di Supabase).</p>
+      </section>`;
+    bindLogout();
+    return;
+  }
+  const items = rows || [];
+  app.innerHTML = `
+    <section class="panel">
+      ${accountTabs("/notifikasi")}
+      <h1>🔔 Notifikasi</h1>
+      ${notifPermissionBlock()}
+      <div class="actions">
+        <button class="btn ghost" id="notif-mark-all" type="button"
+          ${unreadNotifCount ? "" : "disabled"}>Tandai Semua Dibaca</button>
+      </div>
+      ${items.length ? `<div class="notif-list">${items.map((row) => `
+        <button class="notif-item ${row.is_read ? "" : "unread"}" type="button"
+          data-notif-id="${esc(row.id)}" data-notif-link="${esc(row.link || "#/notifikasi")}">
+          <h3>${row.is_read ? "" : '<span class="notif-dot"></span>'}${esc(row.title)}</h3>
+          <p>${esc(row.body)}</p>
+          <small>${esc(new Date(row.created_at).toLocaleString("id-ID", {
+            day: "numeric", month: "short", year: "numeric",
+            hour: "2-digit", minute: "2-digit",
+          }))}</small>
+        </button>`).join("")}</div>`
+      : `<p class="muted">Belum ada notifikasi. Admin menerima notifikasi saat ada
+        barang baru dijual dan pesanan baru; penjual dan pembeli menerima
+        notifikasi saat pembayaran terkonfirmasi admin.</p>`}
+    </section>`;
+  bindLogout();
+  document.querySelector("#notif-enable")?.addEventListener("click", async () => {
+    try {
+      const permission = await Notification.requestPermission();
+      toast(permission === "granted"
+        ? "Notifikasi aktif di HP ini."
+        : "Izin notifikasi belum diberikan.");
+    } catch {
+      toast("Browser menolak permintaan izin notifikasi.");
+    }
+    renderNotifications();
+  });
+  document.querySelector("#notif-mark-all")?.addEventListener("click", async () => {
+    if (await markAllNotificationsRead()) {
+      toast("Semua notifikasi ditandai dibaca.");
+      renderNotifications();
+    }
+  });
+  document.querySelectorAll("[data-notif-id]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      await markNotificationRead(button.dataset.notifId);
+      go(button.dataset.notifLink || "/notifikasi");
+    });
+  });
+}
+
 function isMissingShippingColumn(error) {
   const text = `${error?.code || ""} ${error?.message || ""}`;
   return /PGRST204|42703|column .* does not exist|Could not find the .* column/i.test(text);
@@ -472,7 +694,13 @@ async function loadProfileAndFavorites() {
   blockedUsers = new Set();
   blocksReady = false;
   document.querySelector("#nav-account").textContent = session?.user ? "Akun" : "Masuk";
-  if (!supabase || !session?.user) return;
+  if (!supabase || !session?.user) {
+    stopNotifPolling();
+    knownNotifIds = null;
+    unreadNotifCount = 0;
+    updateNotifBadge();
+    return;
+  }
 
   const [{ data: profileData }, { data: favoriteRows }, blockResult] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", session.user.id).maybeSingle(),
@@ -504,6 +732,12 @@ async function loadProfileAndFavorites() {
     });
     if (data) profile.terms_accepted_at = data;
   }
+  // Notifikasi: muat awal tanpa toast, lalu polling 30 detik.
+  // Bila tabel belum ada (migration belum jalan) lonceng disembunyikan
+  // dan polling tetap mencoba lagi tiap 30 detik.
+  knownNotifIds = null;
+  await fetchNotifications().catch(() => null);
+  startNotifPolling();
 }
 
 async function fetchListings({ search = "", category = "" } = {}) {
@@ -1444,6 +1678,7 @@ function accountTabs(active) {
     ["/favorit", "Favorit"],
     ["/chat", "Chat"],
     ["/pesanan", "Pesanan"],
+    ["/notifikasi", "Notifikasi"],
     ["/profil", "Profil"],
   ];
   if (profile?.role === "admin") tabs.push(["/admin", "Admin"]);
@@ -2593,6 +2828,7 @@ async function render() {
     else if (page === "chat") await renderChat(id);
     else if (page === "pesan" && id) await renderCheckout(id);
     else if (page === "pesanan") await renderOrders();
+    else if (page === "notifikasi") await renderNotifications();
     else if (page === "admin") await renderAdmin();
     else if (page === "privasi") renderPrivacy();
     else if (page === "syarat") renderTerms();
@@ -2636,39 +2872,15 @@ document.addEventListener("click", async (event) => {
   refreshInstallButtons();
 });
 
-// Service worker: SEMENTARA TIDAK didaftarkan. Service worker lama
-// menyajikan index/app lama dari Cache Storage sehingga banner
-// "Koneksi ke server belum siap" terus muncul di HP pengguna walau
-// server terhubung dan cache Chrome biasa sudah dihapus. Di sini
-// registrasi lama dipaksa update (sw.js sekarang kill switch),
-// di-unregister, semua Cache Storage dihapus, lalu halaman dimuat
-// ulang sekali agar bersih dari kendali service worker lama.
-// Manifest tetap ada; install PWA mungkin menunggu sampai service
-// worker sehat dipasang lagi nanti.
+// Service worker sehat network-only (sw.js): tidak pernah menyajikan
+// halaman/aset dari cache, jadi bug banner basi lama tidak kembali.
+// Dipakai untuk install PWA dan notifikasi sistem Android saat
+// aplikasi terbuka. updateViaCache "none" agar sw.js selalu dicek baru.
 if ("serviceWorker" in navigator
     && (location.protocol === "https:" || location.hostname === "localhost")) {
-  (async () => {
-    try {
-      const registrations = await navigator.serviceWorker.getRegistrations();
-      let cacheKeys = [];
-      if ("caches" in window) cacheKeys = await caches.keys();
-      if (!registrations.length && !cacheKeys.length) return;
-      await Promise.all(registrations.map(async (registration) => {
-        try { await registration.update(); } catch { /* abaikan */ }
-        try { await registration.unregister(); } catch { /* abaikan */ }
-      }));
-      if ("caches" in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((key) => caches.delete(key)));
-      }
-      let alreadyReloaded = false;
-      try {
-        alreadyReloaded = sessionStorage.getItem("preloved-sw-cleaned") === "1";
-        sessionStorage.setItem("preloved-sw-cleaned", "1");
-      } catch { /* sessionStorage bisa ditolak; tetap muat ulang sekali */ }
-      if (!alreadyReloaded) location.reload();
-    } catch { /* pembersihan gagal tidak boleh mengganggu aplikasi */ }
-  })();
+  navigator.serviceWorker
+    .register("sw.js?v=notifikasi-20261217-1711", { updateViaCache: "none" })
+    .catch(() => { /* tanpa service worker aplikasi tetap jalan */ });
 }
 
 window.addEventListener("hashchange", render);

@@ -145,3 +145,16 @@ Editor agar listing `sold` bisa dibaca publik.
 - Database yang sudah terpasang perlu menjalankan
   `supabase/migration-laporan-blokir.sql` sekali di SQL Editor. Sebelum itu
   frontend menampilkan pesan perlu update database, bukan error mentah.
+
+## Notifikasi dalam aplikasi
+
+Jalankan `supabase/migration-notifikasi.sql` sekali di SQL Editor.
+Trigger database membuat notifikasi: listing diterbitkan -> admin;
+pesanan baru -> admin + penjual; pembeli mengaku transfer -> admin;
+pembayaran terkonfirmasi -> penjual + pembeli. RLS: pengguna hanya
+membaca/menandai notifikasinya sendiri; klien tidak bisa insert.
+Frontend: lonceng + badge, halaman `#/notifikasi`, polling 30 detik,
+toast, dan Notification API (izin pengguna) saat aplikasi terbuka.
+Belum ada Web Push/VAPID, jadi tidak ada push saat aplikasi tertutup.
+Service worker network-only (tanpa cache halaman/aset) untuk install
+PWA dan notifikasi sistem Android.

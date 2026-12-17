@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.svg">
   <title>PRELOVED MARKET — Barang Tak Terpakai, Jadi Rezeki!</title>
   <link rel="icon" href="logo.svg?v=original-20261217" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=fixbanner-20261217-1630">
+  <link rel="stylesheet" href="styles.css?v=notifikasi-20261217-1711">
 </head>
 <body>
   <header class="topbar">
@@ -21,14 +21,18 @@
       <img src="logo.svg?v=original-20261217" alt="" width="58" height="44">
       <span><strong>PRELOVED</strong><small>MARKET</small></span>
     </a>
-    <nav class="topnav" aria-label="Navigasi utama">
-      <a href="#/">Beranda</a>
-      <a href="#/katalog">Katalog</a>
-      <a href="#/jual">Jual Barang</a>
-      <a href="#/chat">Chat</a>
-      <button class="btn small ghost install-app" type="button" hidden>⬇ Install</button>
-      <a href="#/akun" id="nav-account">Masuk</a>
-    </nav>
+    <div class="top-actions">
+      <a href="#/notifikasi" id="nav-notifications" class="bell-link" hidden
+         aria-label="Notifikasi" title="Notifikasi">🔔<span id="notif-badge" class="notif-badge" hidden>0</span></a>
+      <nav class="topnav" aria-label="Navigasi utama">
+        <a href="#/">Beranda</a>
+        <a href="#/katalog">Katalog</a>
+        <a href="#/jual">Jual Barang</a>
+        <a href="#/chat">Chat</a>
+        <button class="btn small ghost install-app" type="button" hidden>⬇ Install</button>
+        <a href="#/akun" id="nav-account">Masuk</a>
+      </nav>
+    </div>
   </header>
 
   <main id="app" tabindex="-1" aria-live="polite">
@@ -62,6 +66,6 @@
       supabasePublishableKey: "sb_publishable_rNGeKPSP-IUyGD8u3cBxJQ_JqiDzC96",
     };
   </script>
-  <script type="module" src="app.js?v=fixbanner-20261217-1630"></script>
+  <script type="module" src="app.js?v=notifikasi-20261217-1711"></script>
 </body>
 </html>

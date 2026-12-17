@@ -235,3 +235,20 @@ di SQL Editor.
 6. Fitur laporan/blokir/hapus akun aktif penuh setelah
    `supabase/migration-laporan-blokir.sql` dijalankan sekali di Supabase
    SQL Editor. Sebelum itu situs menampilkan pesan perlu update database.
+
+## Notifikasi
+
+- Admin menerima notifikasi setiap ada **barang baru dijual**, **pesanan
+  baru**, dan **pembeli mengaku sudah transfer** (perlu konfirmasi).
+- Penjual dan pembeli menerima notifikasi saat **pembayaran terkonfirmasi
+  admin**.
+- Lonceng 🔔 di atas menunjukkan jumlah belum dibaca. Ketuk untuk membuka
+  daftar notifikasi; ketuk satu notifikasi untuk menandainya dibaca dan
+  membuka halaman terkait. Ada tombol **Tandai Semua Dibaca**.
+- Agar pemberitahuan muncul di HP: masuk sebagai admin, ketuk lonceng,
+  lalu tekan **Aktifkan Notifikasi di HP Ini** dan izinkan.
+- Notifikasi muncul saat aplikasi terbuka (dicek tiap 30 detik). Bila
+  aplikasi ditutup lama, notifikasi menunggu di lonceng saat aplikasi
+  dibuka lagi — push saat aplikasi tertutup belum aktif.
+- Fitur ini aktif setelah `supabase/migration-notifikasi.sql` dijalankan
+  sekali di Supabase SQL Editor.

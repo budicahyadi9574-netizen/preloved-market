@@ -143,3 +143,17 @@ th{color:var(--muted);font-size:.85rem}
 .legal h2{margin-top:26px;font-size:1.25rem}
 .legal ul,.legal ol{padding-left:22px}
 .legal li{margin-bottom:8px}
+
+/* Notifikasi dalam aplikasi */
+.top-actions{display:flex;align-items:center;gap:6px}
+.bell-link{position:relative;display:inline-grid;place-items:center;width:42px;height:42px;border-radius:999px;font-size:1.25rem;background:#fff;border:1px solid var(--line)}
+.bell-link:hover{background:var(--emerald-soft)}
+.notif-badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--orange);color:#fff;font-size:.72rem;font-weight:900;display:grid;place-items:center;border:2px solid #fff}
+.notif-list{display:grid;gap:10px;margin-top:16px}
+.notif-item{display:block;width:100%;text-align:left;background:#fff;border:1px solid var(--line);border-radius:18px;padding:15px 16px;color:var(--ink)}
+.notif-item:hover{border-color:#6ee7b7}
+.notif-item.unread{background:var(--emerald-soft);border-color:#a7f3d0}
+.notif-item h3{margin:0 0 5px;font-size:1rem}
+.notif-item p{margin:0;line-height:1.55;color:#33463a}
+.notif-item small{display:block;margin-top:7px;color:var(--muted)}
+.notif-dot{display:inline-block;width:9px;height:9px;border-radius:999px;background:var(--orange);margin-right:7px;vertical-align:middle}
