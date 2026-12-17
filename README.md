@@ -115,3 +115,11 @@ tidak bisa diisi klien. Listing lama mulai dari stok 1, terjual 0;
 pesanan lama yang sudah terkonfirmasi tidak dihitung mundur. Database
 yang sudah terpasang perlu menjalankan `supabase/migration-stok.sql`
 sekali di SQL Editor.
+
+Barang yang sudah terjual/habis (status `sold` atau sisa stok 0) tetap
+tampil di beranda dan katalog dengan badge **Habis / Terjual** dan
+`Sisa 0 · Terjual Z`; barang tersedia tampil lebih dulu. Detailnya tetap
+bisa dibuka publik, tombol pesan nonaktif, chat/favorit tetap bisa.
+Draft/hidden tetap privat. Database yang sudah terpasang perlu
+menjalankan `supabase/migration-barang-terjual.sql` sekali di SQL
+Editor agar listing `sold` bisa dibaca publik.

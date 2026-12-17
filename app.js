@@ -147,17 +147,35 @@ export function validateStockFields(data) {
 // kolom belum ada dianggap stok 1, terjual 0.
 export function stockInfo(item) {
   const stock = Math.max(1, Math.round(Number(item?.stock_quantity) || 1));
-  const sold = Math.min(stock, Math.max(0, Math.round(Number(item?.sold_count) || 0)));
-  const remaining = stock - sold;
+  let sold = Math.min(stock, Math.max(0, Math.round(Number(item?.sold_count) || 0)));
+  // Status 'sold' (diubah penjual/admin) berarti barang sudah terjual/habis,
+  // walaupun sold_count belum tercatat (mis. terjual di luar pesanan aplikasi
+  // atau sebelum migration-stok.sql dijalankan). Barang seperti ini tetap
+  // tampil di beranda/katalog dengan tulisan Habis/Terjual, bukan hilang.
+  const markedSold = item?.status === "sold";
+  if (markedSold && sold < 1) sold = 1;
+  const remaining = markedSold ? 0 : stock - sold;
+  const soldOut = markedSold || remaining <= 0;
   return {
     stock,
     sold,
     remaining,
-    soldOut: remaining <= 0,
-    label: remaining <= 0
-      ? `Habis · Terjual ${sold}`
+    soldOut,
+    label: soldOut
+      ? `Sisa 0 · Terjual ${sold}`
       : `Sisa ${remaining} dari ${stock} · Terjual ${sold}`,
   };
+}
+
+// Barang tersedia tampil dulu, yang habis/terjual sesudahnya;
+// di dalam tiap kelompok urutannya tetap terbaru dulu.
+export function sortListingsAvailableFirst(items) {
+  return [...(items || [])].sort((a, b) => {
+    const aOut = stockInfo(a).soldOut ? 1 : 0;
+    const bOut = stockInfo(b).soldOut ? 1 : 0;
+    if (aOut !== bOut) return aOut - bOut;
+    return String(b?.created_at || "").localeCompare(String(a?.created_at || ""));
+  });
 }
 
 export function maskAccountNumber(number) {
@@ -284,7 +302,9 @@ async function fetchListings({ search = "", category = "" } = {}) {
   let query = supabase
     .from("listings")
     .select("*, seller:profiles!listings_seller_id_fkey(display_name,city)")
-    .eq("status", "active")
+    // Barang habis/terjual tetap ditampilkan (badge Habis/Terjual),
+    // bukan hilang dari beranda/katalog. Draft/hidden tetap privat.
+    .in("status", ["active", "sold"])
     .order("created_at", { ascending: false })
     .limit(60);
 
@@ -296,7 +316,7 @@ async function fetchListings({ search = "", category = "" } = {}) {
 
   const { data, error } = await query;
   if (error) throw error;
-  listingsCache = data || [];
+  listingsCache = sortListingsAvailableFirst(data || []);
   return listingsCache;
 }
 
@@ -310,7 +330,7 @@ function listingCard(item) {
       </a>
       <div class="card-body">
         <span class="badge">${esc(item.condition_label)}</span>
-        ${stock.soldOut ? `<span class="badge orange">Habis</span>` : ""}
+        ${stock.soldOut ? `<span class="badge orange">Habis / Terjual</span>` : ""}
         <h3><a href="#/barang/${esc(item.id)}">${esc(item.title)}</a></h3>
         <div class="price">${rupiah(item.price)}</div>
         <div class="meta">${esc(item.category)} · ${esc(item.city)}<br>
@@ -1226,7 +1246,7 @@ async function renderDashboard() {
         <article class="list-item">
           <div>
             <span class="badge">${esc(item.status)}</span>
-            ${stockInfo(item).soldOut ? `<span class="badge orange">Habis</span>` : ""}
+            ${stockInfo(item).soldOut ? `<span class="badge orange">Habis / Terjual</span>` : ""}
             <h3>${esc(item.title)}</h3>
             <div class="price">${rupiah(item.price)}</div>
             <div class="meta">${esc(item.condition_label)} · ${esc(item.city)}<br>

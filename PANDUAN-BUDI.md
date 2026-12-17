@@ -210,3 +210,7 @@ di SQL Editor.
    `supabase/migration-stok.sql` sekali di SQL Editor. Barang lama
    mulai dari stok 1, terjual 0, jadi pesanan uji yang sudah selesai
    tidak membuat barangnya tampak habis.
+6. Barang yang sudah terjual/habis tidak hilang: tetap tampil di
+   beranda dan katalog dengan tulisan **Habis / Terjual**, di bawah
+   barang yang masih tersedia. Pembeli tetap bisa membuka detailnya
+   dan chat, tetapi tidak bisa memesan lagi.
