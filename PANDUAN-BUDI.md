@@ -195,3 +195,18 @@ Ini masih manual, belum terpotong otomatis. Potongan otomatis baru bisa
 setelah payment gateway/escrow resmi terhubung. Database yang sudah
 terpasang perlu menjalankan `supabase/migration-pembayaran.sql` sekali
 di SQL Editor.
+
+## Jumlah/stok barang + jumlah terjual
+
+1. Saat jual/edit barang, isi **Jumlah barang (stok)**. Barang bekas
+   biasanya hanya **1**.
+2. Di katalog dan detail barang tampil **Sisa … dari … · Terjual …**.
+3. Jumlah terjual bertambah hanya setelah kamu sebagai admin
+   mengonfirmasi pembayaran masuk. Pesanan yang belum bayar tidak
+   mengurangi stok.
+4. Bila stok habis, barang tampil **Habis/Terjual** dan pembeli tidak
+   bisa membuat pesanan baru.
+5. Database yang sudah terpasang perlu menjalankan
+   `supabase/migration-stok.sql` sekali di SQL Editor. Barang lama
+   mulai dari stok 1, terjual 0, jadi pesanan uji yang sudah selesai
+   tidak membuat barangnya tampak habis.

@@ -101,3 +101,17 @@ penjual (privat, hanya pemilik + admin) dan menandai payout selesai.
 Ini manual, bukan potongan otomatis; otomatis baru bisa setelah
 payment gateway/escrow resmi terhubung. Database lama perlu menjalankan
 `supabase/migration-pembayaran.sql` sekali di SQL Editor.
+
+## Jumlah/stok barang + jumlah terjual
+
+Form Jual/Edit Barang memuat **Jumlah barang (stok)** (wajib, minimal 1;
+barang bekas biasanya 1). Katalog, detail, dashboard penjual, dan panel
+admin menampilkan `Sisa X dari Y · Terjual Z`. Jumlah terjual hanya
+bertambah setelah pembayaran dikonfirmasi admin, bukan saat pesanan
+dibuat; batal/refund mengembalikannya. Bila sisa 0 barang tampil
+**Habis/Terjual**, tombol pesan nonaktif, dan database menolak pesanan
+baru maupun konfirmasi pembayaran yang melebihi stok. Jumlah terjual
+tidak bisa diisi klien. Listing lama mulai dari stok 1, terjual 0;
+pesanan lama yang sudah terkonfirmasi tidak dihitung mundur. Database
+yang sudah terpasang perlu menjalankan `supabase/migration-stok.sql`
+sekali di SQL Editor.

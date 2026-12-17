@@ -133,6 +133,33 @@ export function validatePayoutAccount(data) {
   return errors;
 }
 
+export function validateStockFields(data) {
+  const errors = [];
+  const stock = Number(data.stock_quantity);
+  if (!Number.isInteger(stock) || stock < 1) {
+    errors.push("Jumlah barang (stok) harus bilangan bulat minimal 1.");
+  }
+  if (stock > 9999) errors.push("Jumlah barang (stok) maksimal 9999.");
+  return errors;
+}
+
+// Stok/terjual toleran sebelum migration-stok.sql dijalankan:
+// kolom belum ada dianggap stok 1, terjual 0.
+export function stockInfo(item) {
+  const stock = Math.max(1, Math.round(Number(item?.stock_quantity) || 1));
+  const sold = Math.min(stock, Math.max(0, Math.round(Number(item?.sold_count) || 0)));
+  const remaining = stock - sold;
+  return {
+    stock,
+    sold,
+    remaining,
+    soldOut: remaining <= 0,
+    label: remaining <= 0
+      ? `Habis · Terjual ${sold}`
+      : `Sisa ${remaining} dari ${stock} · Terjual ${sold}`,
+  };
+}
+
 export function maskAccountNumber(number) {
   const digits = String(number || "").replace(/\D/g, "");
   if (digits.length <= 4) return digits ? "••••" : "";
@@ -275,6 +302,7 @@ async function fetchListings({ search = "", category = "" } = {}) {
 
 function listingCard(item) {
   const photo = item.photo_urls?.[0];
+  const stock = stockInfo(item);
   return `
     <article class="card">
       <a class="card-photo" href="#/barang/${esc(item.id)}" aria-label="Lihat ${esc(item.title)}">
@@ -282,10 +310,12 @@ function listingCard(item) {
       </a>
       <div class="card-body">
         <span class="badge">${esc(item.condition_label)}</span>
+        ${stock.soldOut ? `<span class="badge orange">Habis</span>` : ""}
         <h3><a href="#/barang/${esc(item.id)}">${esc(item.title)}</a></h3>
         <div class="price">${rupiah(item.price)}</div>
         <div class="meta">${esc(item.category)} · ${esc(item.city)}<br>
-        Penjual: ${esc(item.seller?.display_name || "Pengguna PRELOVED")}</div>
+        Penjual: ${esc(item.seller?.display_name || "Pengguna PRELOVED")}<br>
+        ${esc(stock.label)}</div>
       </div>
     </article>`;
 }
@@ -418,6 +448,7 @@ async function renderDetail(id) {
   const isOwner = session?.user?.id === item.seller_id;
   const isFavorite = favorites.has(item.id);
   const sim = commissionFor(item.price);
+  const stock = stockInfo(item);
 
   app.innerHTML = `
     <article class="detail">
@@ -434,9 +465,11 @@ async function renderDetail(id) {
       <div class="panel">
         <span class="badge">${esc(item.category)}</span>
         <span class="badge orange">${esc(item.condition_label)}</span>
+        ${stock.soldOut ? `<span class="badge orange">Habis / Terjual</span>` : ""}
         <h1>${esc(item.title)}</h1>
         <div class="price" style="font-size:1.7rem">${rupiah(item.price)}</div>
-        <p class="meta">${esc(item.city)} · Penjual ${esc(item.seller?.display_name || "Pengguna PRELOVED")}</p>
+        <p class="meta">${esc(item.city)} · Penjual ${esc(item.seller?.display_name || "Pengguna PRELOVED")}<br>
+        <strong>${esc(stock.label)}</strong></p>
         <p style="white-space:pre-wrap;line-height:1.65">${esc(item.description || "Tidak ada deskripsi tambahan.")}</p>
 
         <section class="condition-box" aria-labelledby="condition-title">
@@ -479,7 +512,9 @@ async function renderDetail(id) {
             <a class="btn" href="#/jual/${esc(item.id)}">Edit Barang</a>
             <a class="btn ghost" href="#/dashboard">Dashboard Saya</a>` : `
             <button class="btn orange" id="chat-seller" type="button">Chat Penjual</button>
-            <button class="btn" id="create-order" type="button">Pesan &amp; Bayar Transfer</button>
+            ${stock.soldOut
+              ? `<button class="btn" type="button" disabled>Habis / Terjual</button>`
+              : `<button class="btn" id="create-order" type="button">Pesan &amp; Bayar Transfer</button>`}
             <button class="btn ghost" id="favorite" type="button">${isFavorite ? "♥ Tersimpan" : "♡ Favorit"}</button>`}
         </div>
       </div>
@@ -719,6 +754,9 @@ async function renderSell(editId = "") {
         <div class="field"><label for="price">Harga barang (Rp) *</label>
           <input id="price" name="price" type="number" min="1" step="1" inputmode="numeric" required value="${value("price")}">
           <small>Harga barang saja, belum ongkir.</small></div>
+        <div class="field"><label for="stock_quantity">Jumlah barang (stok) *</label>
+          <input id="stock_quantity" name="stock_quantity" type="number" min="${Math.max(1, Math.round(Number(item?.sold_count) || 0))}" step="1" inputmode="numeric" required value="${value("stock_quantity", 1)}">
+          <small>Barang bekas biasanya hanya 1. Jumlah terjual dihitung sistem setelah pembayaran dikonfirmasi admin${item?.sold_count ? `; barang ini sudah terjual ${esc(item.sold_count)}, sisa ${esc(stockInfo(item).remaining)}` : ""}.</small></div>
         <div class="simulation" aria-live="polite">
           <strong>Simulasi bila terjual lewat pesanan aplikasi</strong>
           <dl>
@@ -848,6 +886,7 @@ async function renderSell(editId = "") {
       category: String(data.get("category") || ""),
       city: String(data.get("city") || "").trim(),
       price: Math.round(Number(data.get("price")) || 0),
+      stock_quantity: Math.round(Number(data.get("stock_quantity")) || 0),
       description: String(data.get("description") || "").trim(),
       condition_label: String(data.get("condition_label") || ""),
       usage_duration: String(data.get("usage_duration") || "").trim(),
@@ -870,7 +909,10 @@ async function renderSell(editId = "") {
     };
     const originAddress = String(data.get("origin_address") || "").trim();
 
-    const errors = [...validateConditionFields(payload), ...validateShippingFields(payload)];
+    const errors = [...validateConditionFields(payload), ...validateShippingFields(payload), ...validateStockFields(payload)];
+    if (item?.sold_count && payload.stock_quantity < item.sold_count) {
+      errors.push(`Stok tidak boleh lebih kecil dari jumlah yang sudah terjual (${item.sold_count}).`);
+    }
     if (payload.title.length < 3) errors.unshift("Judul minimal 3 karakter.");
     if (!payload.city) errors.unshift("Isi kota.");
     if (payload.price <= 0) errors.unshift("Harga harus lebih dari Rp0.");
@@ -895,16 +937,24 @@ async function renderSell(editId = "") {
         : await supabase.from("listings").insert(payload).select("id").single();
       let shippingSaved = true;
       if (result.error && isMissingShippingColumn(result.error)) {
-        // Migration pengiriman belum dijalankan: simpan listing tanpa kolom baru.
+        // Migration stok/pengiriman belum dijalankan: simpan listing
+        // tanpa kolom baru. Coba lepas stok dulu agar data pengiriman
+        // tetap tersimpan bila hanya migration stok yang belum jalan.
         shippingSaved = false;
-        const {
-          origin_district, shipping_methods, weight_grams, length_cm, width_cm,
-          height_cm, packaging_description, packaging_fee, processing_time,
-          shipping_payer, ...legacyPayload
-        } = payload;
+        const { stock_quantity, ...withoutStock } = payload;
         result = item
-          ? await supabase.from("listings").update(legacyPayload).eq("id", item.id).select("id").single()
-          : await supabase.from("listings").insert(legacyPayload).select("id").single();
+          ? await supabase.from("listings").update(withoutStock).eq("id", item.id).select("id").single()
+          : await supabase.from("listings").insert(withoutStock).select("id").single();
+        if (result.error && isMissingShippingColumn(result.error)) {
+          const {
+            origin_district, shipping_methods, weight_grams, length_cm, width_cm,
+            height_cm, packaging_description, packaging_fee, processing_time,
+            shipping_payer, ...legacyPayload
+          } = withoutStock;
+          result = item
+            ? await supabase.from("listings").update(legacyPayload).eq("id", item.id).select("id").single()
+            : await supabase.from("listings").insert(legacyPayload).select("id").single();
+        }
       }
       if (result.error) throw result.error;
       if (shippingSaved && originAddress) {
@@ -919,7 +969,7 @@ async function renderSell(editId = "") {
         if (privateError) shippingSaved = false;
       }
       if (!shippingSaved) {
-        toast("Barang tersimpan, tetapi data pengiriman belum bisa disimpan: migration pengiriman belum dijalankan di Supabase.");
+        toast("Barang tersimpan, tetapi data stok/pengiriman belum bisa disimpan: migration-nya belum dijalankan di Supabase.");
       }
       toast(item ? "Perubahan tersimpan." : "Barang berhasil diterbitkan.");
       go(`/barang/${result.data.id}`);
@@ -953,6 +1003,13 @@ async function renderCheckout(listingId) {
       <a class="btn" href="#/dashboard">Dashboard Saya</a></section>`;
     return;
   }
+  const stock = stockInfo(item);
+  if (stock.soldOut) {
+    app.innerHTML = `<section class="state-card"><h1>Barang sudah habis</h1>
+      <p class="muted">${esc(item.title)} · ${esc(stock.label)}. Pesanan baru tidak bisa dibuat.</p>
+      <a class="btn" href="#/katalog">Kembali ke katalog</a></section>`;
+    return;
+  }
   let sellerReady = null;
   const { data: readyData, error: readyError } = await supabase
     .rpc("seller_ready_for_payment", { p_seller_id: item.seller_id });
@@ -964,7 +1021,7 @@ async function renderCheckout(listingId) {
   app.innerHTML = `
     <section class="panel form-wrap">
       <h1>Pesanan &amp; Pengiriman</h1>
-      <p class="muted"><strong>${esc(item.title)}</strong> · ${rupiah(item.price)}<br>
+      <p class="muted"><strong>${esc(item.title)}</strong> · ${rupiah(item.price)} · ${esc(stock.label)}<br>
       Dikirim dari ${esc(shippingOriginText(item))} ke alamatmu.
       Pengemasan: ${esc(item.packaging_description || "belum dijelaskan penjual")}.
       ${esc(SHIPPING_PAYERS[payer] || "")}.</p>
@@ -1169,9 +1226,11 @@ async function renderDashboard() {
         <article class="list-item">
           <div>
             <span class="badge">${esc(item.status)}</span>
+            ${stockInfo(item).soldOut ? `<span class="badge orange">Habis</span>` : ""}
             <h3>${esc(item.title)}</h3>
             <div class="price">${rupiah(item.price)}</div>
-            <div class="meta">${esc(item.condition_label)} · ${esc(item.city)}</div>
+            <div class="meta">${esc(item.condition_label)} · ${esc(item.city)}<br>
+            ${esc(stockInfo(item).label)}</div>
           </div>
           <div class="actions" style="margin:0">
             <a class="btn small ghost" href="#/barang/${esc(item.id)}">Lihat</a>
@@ -1812,7 +1871,8 @@ async function renderAdmin() {
         ${(items || []).map((item) => `<article class="list-item">
           <div><span class="badge">${esc(item.status)}</span>
             <h3>${esc(item.title)}</h3>
-            <div class="meta">${rupiah(item.price)} · ${esc(item.seller?.display_name || "")} · ${esc(item.city)}</div></div>
+            <div class="meta">${rupiah(item.price)} · ${esc(item.seller?.display_name || "")} · ${esc(item.city)}<br>
+            ${esc(stockInfo(item).label)}</div></div>
           <div class="actions" style="margin:0">
             <a class="btn small ghost" href="#/barang/${esc(item.id)}">Lihat</a>
             ${item.status !== "hidden"
