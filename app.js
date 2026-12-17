@@ -448,7 +448,6 @@ function requireLogin(next = location.hash) {
 }
 
 async function initSupabase() {
-  banner.hidden = configured;
   if (!configured) return;
 
   const { createClient } = await import(
