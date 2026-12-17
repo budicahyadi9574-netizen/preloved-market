@@ -44,13 +44,13 @@ resmi yang disetujui, misalnya jalur split payment/escrow dari penyedia pembayar
 - `styles.css` — tampilan mobile-first.
 - `app.js` — aplikasi frontend dan Supabase JS client.
 - `config.js` — Project URL dan publishable/anon key publik Supabase.
-- `logo.svg` — logo sementara versi SVG/teks agar seluruh repo bisa dikirim sebagai file teks.
+- `logo.svg` — logo asli Budi yang dioptimalkan menjadi WebP 640x640 lalu disematkan sebagai data URI agar tetap file teks.
 - `supabase/schema.sql` — tabel, constraint, trigger komisi, RLS, dan policy Storage.
 - `PANDUAN-BUDI.md` — langkah persis dari HP.
 
-Logo asli Budi berbentuk JPG. Snapshot-push GitHub Muse hanya menerima file teks UTF-8,
-jadi JPG asli tidak ikut dalam snapshot. Bila Budi mengunggah manual lewat website GitHub
-atau git lokal, logo asli dapat ditambahkan dan `index.html`/`app.js` diarahkan ke file itu.
+Logo asli Budi berbentuk JPG 1254x1254. Salinannya dioptimalkan tanpa mengubah desain
+menjadi WebP 640x640 dan disematkan di `logo.svg`, karena snapshot-push GitHub Muse
+hanya menerima file teks UTF-8.
 
 ## Keamanan
 

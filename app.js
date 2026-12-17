@@ -219,9 +219,7 @@ async function renderHome() {
         </div>
       </div>
       <div class="hero-logo">
-        <img src="logo.svg" alt="Logo PRELOVED MARKET">
-        <strong>PRELOVED MARKET</strong>
-        <span>Barang Tak Terpakai, Jadi Rezeki!</span>
+        <img src="logo.svg?v=original-20261217" alt="Logo asli PRELOVED MARKET">
       </div>
     </section>
 
@@ -434,7 +432,7 @@ function authShell(title, inner) {
   app.innerHTML = `
     <section class="panel form-wrap">
       <div style="text-align:center">
-        <img src="logo.svg" alt="" width="82" height="82">
+        <img class="auth-logo" src="logo.svg?v=original-20261217" alt="" width="112" height="112">
         <h1>${esc(title)}</h1>
       </div>
       ${configured ? "" : `<div class="notice warn"><strong>Belum terhubung ke Supabase.</strong> Form ini belum bisa dipakai sampai config.js diisi.</div>`}
