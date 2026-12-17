@@ -1,9 +1,10 @@
 // Konfigurasi publik Supabase PRELOVED MARKET.
-// Isi dua nilai PUBLIK ini setelah proyek Supabase dibuat:
-// - supabaseUrl: Project URL, contoh "https://abcdefgh.supabase.co"
-// - supabasePublishableKey: publishable key (atau anon key lama) dari Settings > API Keys.
+// Dua nilai PUBLIK ini memang untuk ditaruh di website:
+// - supabaseUrl: Project URL Supabase Budi.
+// - supabasePublishableKey: publishable key dari Settings > API Keys.
+// Keamanan data dijaga Row Level Security di database.
 // JANGAN PERNAH menaruh service-role/secret key atau kata sandi di file ini.
 window.PRELOVED_CONFIG = {
-  supabaseUrl: "",
-  supabasePublishableKey: "",
+  supabaseUrl: "https://rffaldksdjaytemvmlnu.supabase.co",
+  supabasePublishableKey: "sb_publishable_rNGeKPSP-IUyGD8u3cBxJQ_JqiDzC96",
 };
