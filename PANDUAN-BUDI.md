@@ -162,3 +162,16 @@ Sampai uji ini lolos, jangan umumkan marketplace sebagai sudah live untuk publik
 - Pembayaran resmi belum terhubung, jadi belum ada potongan uang otomatis.
 - Pesanan di aplikasi saat ini hanya pencatatan dan konfirmasi manual.
 - Jangan transfer hanya karena melihat status di aplikasi; periksa barang dan penjual dulu.
+
+
+## Pengiriman & pengemasan
+
+Form Jual Barang kini memuat alamat asal penjual (kota/kecamatan tampil
+publik, alamat jalan privat), metode pengiriman, berat/dimensi,
+pengemasan + biayanya, waktu proses, dan penanggung ongkir. Pembeli
+mengisi alamat tujuan saat membuat pesanan manual; ongkir diisi manual
+(belum ada hitung ongkir otomatis dan pembayaran resmi belum terhubung).
+Komisi tetap 10% harga barang saja.
+
+Database yang sudah terpasang perlu menjalankan
+`supabase/migration-pengiriman.sql` sekali di SQL Editor.

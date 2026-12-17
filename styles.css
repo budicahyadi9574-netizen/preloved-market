@@ -124,3 +124,11 @@ th{color:var(--muted);font-size:.85rem}
 }
 
 .auth-logo{display:block;width:112px;height:112px;object-fit:contain;margin:0 auto 8px;border-radius:24px}
+
+.check-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.small-check{padding:10px 12px}
+.three-col{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.shipping-box{background:var(--emerald-soft);border-color:#a7f3d0}
+.shipping-box dt{color:var(--emerald-dark)}
+.address-form{margin:10px 0}
+@media(max-width:560px){.check-grid{grid-template-columns:1fr}}

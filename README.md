@@ -76,3 +76,16 @@ python3 -m http.server 8000
 ```
 
 Lalu buka `http://localhost:8000/`.
+
+
+## Pengiriman & pengemasan
+
+Form Jual Barang kini memuat alamat asal penjual (kota/kecamatan tampil
+publik, alamat jalan privat), metode pengiriman, berat/dimensi,
+pengemasan + biayanya, waktu proses, dan penanggung ongkir. Pembeli
+mengisi alamat tujuan saat membuat pesanan manual; ongkir diisi manual
+(belum ada hitung ongkir otomatis dan pembayaran resmi belum terhubung).
+Komisi tetap 10% harga barang saja.
+
+Database yang sudah terpasang perlu menjalankan
+`supabase/migration-pengiriman.sql` sekali di SQL Editor.

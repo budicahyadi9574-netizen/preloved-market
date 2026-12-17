@@ -20,6 +20,22 @@ const CONDITIONS = [
   "Bekas ada minus jelas",
 ];
 
+const SHIPPING_METHODS = [
+  "JNE", "J&T", "SiCepat", "AnterAja", "Pos Indonesia",
+  "GoSend/GrabExpress", "Ambil sendiri/COD lokal", "Lainnya",
+];
+const SHIPPING_PAYERS = {
+  buyer: "Ongkir ditanggung pembeli",
+  seller: "Gratis ongkir (ditanggung penjual)",
+  negotiable: "Ongkir nego di chat",
+};
+const SHIPPING_STATUSES = {
+  menunggu_dikemas: "Menunggu dikemas",
+  dikemas: "Sudah dikemas",
+  dikirim: "Sudah dikirim",
+  diterima: "Sudah diterima pembeli",
+};
+
 let supabase = null;
 let session = null;
 let profile = null;
@@ -49,6 +65,56 @@ export function validateConditionFields(data) {
   if ((data.completeness || "").trim().length < 2) errors.push("Isi kelengkapan barang.");
   if (data.honesty_statement !== true) errors.push("Centang pernyataan kejujuran.");
   return errors;
+}
+
+export function validateShippingFields(data) {
+  const errors = [];
+  if ((data.origin_district || "").trim().length < 2) {
+    errors.push("Isi kecamatan asal pengiriman.");
+  }
+  if (!Array.isArray(data.shipping_methods) || !data.shipping_methods.length) {
+    errors.push("Pilih minimal satu metode pengiriman.");
+  }
+  if ((data.packaging_description || "").trim().length < 5) {
+    errors.push("Jelaskan pengemasannya, contoh: bubble wrap + kardus.");
+  }
+  if (!SHIPPING_PAYERS[data.shipping_payer]) {
+    errors.push("Pilih siapa yang menanggung ongkir.");
+  }
+  if (data.weight_grams != null && !(Number(data.weight_grams) > 0)) {
+    errors.push("Berat barang harus lebih dari 0 gram bila diisi.");
+  }
+  if (Number(data.packaging_fee || 0) < 0) {
+    errors.push("Biaya pengemasan tidak boleh negatif.");
+  }
+  return errors;
+}
+
+export function orderTotals(itemPrice, shippingAmount, packagingFee) {
+  const sim = commissionFor(itemPrice);
+  const shipping = Math.max(0, Math.round(Number(shippingAmount) || 0));
+  const packaging = Math.max(0, Math.round(Number(packagingFee) || 0));
+  return {
+    ...sim,
+    shipping,
+    packaging,
+    total: sim.itemPrice + shipping + packaging,
+  };
+}
+
+function isMissingShippingColumn(error) {
+  const text = `${error?.code || ""} ${error?.message || ""}`;
+  return /PGRST204|42703|column .* does not exist|Could not find the .* column/i.test(text);
+}
+
+function shippingOriginText(item) {
+  return [item?.city, item?.origin_district].filter(Boolean).join(", ") || "Belum diatur penjual";
+}
+
+function dimensionsText(item) {
+  const dims = [item?.length_cm, item?.width_cm, item?.height_cm]
+    .filter((v) => v != null && v !== "");
+  return dims.length === 3 ? `${dims.join(" × ")} cm` : "";
 }
 
 function esc(value) {
@@ -348,6 +414,20 @@ async function renderDetail(id) {
           </dl>
         </section>
 
+        <section class="condition-box shipping-box" aria-labelledby="shipping-title">
+          <h2 id="shipping-title">Pengiriman &amp; pengemasan</h2>
+          <dl>
+            <dt>Dikirim dari</dt><dd>${esc(shippingOriginText(item))}</dd>
+            <dt>Metode</dt><dd>${esc((item.shipping_methods || []).join(", ") || "Belum diatur penjual, tanyakan lewat chat")}</dd>
+            ${item.weight_grams ? `<dt>Berat</dt><dd>${esc(item.weight_grams)} gram</dd>` : ""}
+            ${dimensionsText(item) ? `<dt>Dimensi</dt><dd>${esc(dimensionsText(item))}</dd>` : ""}
+            <dt>Pengemasan</dt><dd>${esc(item.packaging_description || "Belum dijelaskan penjual")}${item.packaging_fee ? ` · biaya pengemasan ${rupiah(item.packaging_fee)}` : " · tanpa biaya pengemasan"}</dd>
+            ${item.processing_time ? `<dt>Waktu proses</dt><dd>${esc(item.processing_time)}</dd>` : ""}
+            <dt>Ongkir</dt><dd>${esc(SHIPPING_PAYERS[item.shipping_payer] || SHIPPING_PAYERS.buyer)}. Ongkir diisi/dikonfirmasi manual saat pesan, belum ada hitung ongkir otomatis.</dd>
+          </dl>
+          <small>Alamat jalan penjual tidak ditampilkan publik demi privasi.</small>
+        </section>
+
         <div class="notice">
           Rincian bila terjual lewat pesanan aplikasi: harga barang ${rupiah(sim.itemPrice)},
           komisi pemilik 10% ${rupiah(sim.commission)}, penjual menerima ${rupiah(sim.sellerAmount)}.
@@ -408,23 +488,9 @@ async function renderDetail(id) {
     else go(`/chat/${data.id}`);
   });
 
-  document.querySelector("#create-order")?.addEventListener("click", async () => {
+  document.querySelector("#create-order")?.addEventListener("click", () => {
     if (!requireLogin()) return;
-    const ok = confirm(
-      `Buat pesanan manual untuk ${item.title} seharga ${rupiah(item.price)}?\n\n` +
-      "Pembayaran resmi belum terhubung. Aplikasi hanya mencatat pesanan, komisi 10%, dan status konfirmasi manual. " +
-      "Jangan transfer sebelum sepakat dan memeriksa barang/penjual."
-    );
-    if (!ok) return;
-    const { error: orderError } = await supabase.from("orders").insert({
-      listing_id: item.id,
-      buyer_id: session.user.id,
-    });
-    if (orderError) toast(orderError.message);
-    else {
-      toast("Pesanan manual tercatat. Lanjutkan kesepakatan lewat chat.");
-      go("/pesanan");
-    }
+    go(`/pesan/${item.id}`);
   });
 }
 
@@ -586,6 +652,12 @@ async function renderSell(editId = "") {
       return;
     }
     item = data;
+    const { data: privateRow } = await supabase
+      .from("listing_shipping_private")
+      .select("origin_address")
+      .eq("listing_id", editId)
+      .maybeSingle();
+    item.origin_address = privateRow?.origin_address || "";
   }
 
   const value = (key, fallback = "") => esc(item?.[key] ?? fallback);
@@ -645,6 +717,59 @@ async function renderSell(editId = "") {
           <span>Saya menyatakan keterangan keadaan barang di atas jujur dan sesuai barang yang akan dikirim. *</span>
         </label>
 
+        <h2>Pengiriman &amp; pengemasan</h2>
+        <p class="muted">Barang dikirim dari alamat penjual ke alamat pembeli. Yang tampil publik hanya kota dan kecamatan; alamat jalanmu disimpan privat dan tidak ditampilkan di katalog/detail.</p>
+        <div class="two-col">
+          <div class="field"><label for="origin_city">Kota/kabupaten asal *</label>
+            <input id="origin_city" name="origin_city" required value="${value("city", profile?.city || "Serang")}"></div>
+          <div class="field"><label for="origin_district">Kecamatan asal *</label>
+            <input id="origin_district" name="origin_district" required
+              placeholder="Contoh: Cipocok Jaya" value="${value("origin_district")}"></div>
+        </div>
+        <div class="field"><label for="origin_address">Alamat jalan asal (opsional, privat)</label>
+          <textarea id="origin_address" name="origin_address"
+            placeholder="Jalan, nomor rumah, RT/RW. Hanya kamu dan admin yang bisa melihatnya.">${value("origin_address")}</textarea>
+          <small>Untuk keperluan pengirimanmu sendiri. Tidak ditampilkan ke pembeli.</small></div>
+        <div class="field"><span style="font-weight:750">Metode pengiriman *</span>
+          <div class="check-grid">
+            ${SHIPPING_METHODS.map((name) => `
+              <label class="check small-check">
+                <input type="checkbox" name="shipping_methods" value="${esc(name)}"
+                  ${(item?.shipping_methods || []).includes(name) ? "checked" : ""}>
+                <span>${esc(name)}</span>
+              </label>`).join("")}
+          </div></div>
+        <div class="two-col">
+          <div class="field"><label for="weight_grams">Berat barang (gram)</label>
+            <input id="weight_grams" name="weight_grams" type="number" min="1" step="1" inputmode="numeric"
+              placeholder="Contoh: 500" value="${value("weight_grams")}">
+            <small>Dianjurkan diisi agar ongkir mudah diperkirakan.</small></div>
+          <div class="field"><label>Dimensi P × L × T (cm)</label>
+            <div class="three-col">
+              <input name="length_cm" type="number" min="0" step="0.1" inputmode="decimal" placeholder="P" aria-label="Panjang cm" value="${value("length_cm")}">
+              <input name="width_cm" type="number" min="0" step="0.1" inputmode="decimal" placeholder="L" aria-label="Lebar cm" value="${value("width_cm")}">
+              <input name="height_cm" type="number" min="0" step="0.1" inputmode="decimal" placeholder="T" aria-label="Tinggi cm" value="${value("height_cm")}">
+            </div></div>
+        </div>
+        <div class="field"><label for="packaging_description">Pengemasan *</label>
+          <textarea id="packaging_description" name="packaging_description" required
+            placeholder="Contoh: dibungkus bubble wrap lalu kardus, diberi label fragile.">${value("packaging_description")}</textarea></div>
+        <div class="two-col">
+          <div class="field"><label for="packaging_fee">Biaya pengemasan (Rp)</label>
+            <input id="packaging_fee" name="packaging_fee" type="number" min="0" step="1" inputmode="numeric"
+              value="${value("packaging_fee", 0)}">
+            <small>Isi 0 bila gratis. Biaya ini ikut total pesanan, tidak kena komisi.</small></div>
+          <div class="field"><label for="processing_time">Waktu proses kirim</label>
+            <input id="processing_time" name="processing_time"
+              placeholder="Contoh: 1-2 hari kerja" value="${value("processing_time")}"></div>
+        </div>
+        <div class="field"><label for="shipping_payer">Ongkir ditanggung *</label>
+          <select id="shipping_payer" name="shipping_payer" required>
+            ${Object.entries(SHIPPING_PAYERS).map(([key, label]) =>
+              `<option value="${key}" ${(item?.shipping_payer || "buyer") === key ? "selected" : ""}>${esc(label)}</option>`).join("")}
+          </select>
+          <small>Belum ada hitung ongkir otomatis; ongkir diisi/dikonfirmasi manual saat pembeli pesan.</small></div>
+
         <div class="field" style="margin-top:16px"><label for="status">Status</label>
           <select id="status" name="status">
             <option value="active" ${item?.status === "active" ? "selected" : ""}>Terbitkan</option>
@@ -686,9 +811,21 @@ async function renderSell(editId = "") {
       completeness: String(data.get("completeness") || "").trim(),
       honesty_statement: data.get("honesty_statement") === "on",
       status: String(data.get("status") || "active"),
+      city: String(data.get("origin_city") || data.get("city") || "").trim(),
+      origin_district: String(data.get("origin_district") || "").trim(),
+      shipping_methods: data.getAll("shipping_methods").map(String),
+      weight_grams: data.get("weight_grams") ? Math.round(Number(data.get("weight_grams"))) : null,
+      length_cm: data.get("length_cm") ? Number(data.get("length_cm")) : null,
+      width_cm: data.get("width_cm") ? Number(data.get("width_cm")) : null,
+      height_cm: data.get("height_cm") ? Number(data.get("height_cm")) : null,
+      packaging_description: String(data.get("packaging_description") || "").trim(),
+      packaging_fee: Math.max(0, Math.round(Number(data.get("packaging_fee")) || 0)),
+      processing_time: String(data.get("processing_time") || "").trim(),
+      shipping_payer: String(data.get("shipping_payer") || "buyer"),
     };
+    const originAddress = String(data.get("origin_address") || "").trim();
 
-    const errors = validateConditionFields(payload);
+    const errors = [...validateConditionFields(payload), ...validateShippingFields(payload)];
     if (payload.title.length < 3) errors.unshift("Judul minimal 3 karakter.");
     if (!payload.city) errors.unshift("Isi kota.");
     if (payload.price <= 0) errors.unshift("Harga harus lebih dari Rp0.");
@@ -708,16 +845,197 @@ async function renderSell(editId = "") {
       const newPhotos = await uploadPhotos(data.get("photos") ? form.photos.files : []);
       payload.photo_urls = [...(item?.photo_urls || []), ...newPhotos].slice(0, 6);
 
-      const result = item
+      let result = item
         ? await supabase.from("listings").update(payload).eq("id", item.id).select("id").single()
         : await supabase.from("listings").insert(payload).select("id").single();
+      let shippingSaved = true;
+      if (result.error && isMissingShippingColumn(result.error)) {
+        // Migration pengiriman belum dijalankan: simpan listing tanpa kolom baru.
+        shippingSaved = false;
+        const {
+          origin_district, shipping_methods, weight_grams, length_cm, width_cm,
+          height_cm, packaging_description, packaging_fee, processing_time,
+          shipping_payer, ...legacyPayload
+        } = payload;
+        result = item
+          ? await supabase.from("listings").update(legacyPayload).eq("id", item.id).select("id").single()
+          : await supabase.from("listings").insert(legacyPayload).select("id").single();
+      }
       if (result.error) throw result.error;
+      if (shippingSaved && originAddress) {
+        const { error: privateError } = await supabase
+          .from("listing_shipping_private")
+          .upsert({
+            listing_id: result.data.id,
+            seller_id: session.user.id,
+            origin_address: originAddress,
+          });
+        if (privateError && !isMissingShippingColumn(privateError)) throw privateError;
+        if (privateError) shippingSaved = false;
+      }
+      if (!shippingSaved) {
+        toast("Barang tersimpan, tetapi data pengiriman belum bisa disimpan: migration pengiriman belum dijalankan di Supabase.");
+      }
       toast(item ? "Perubahan tersimpan." : "Barang berhasil diterbitkan.");
       go(`/barang/${result.data.id}`);
     } catch (error) {
       toast(error.message);
       submit.disabled = false;
       submit.textContent = item ? "Simpan Perubahan" : "Terbitkan Barang";
+    }
+  });
+}
+
+async function renderCheckout(listingId) {
+  if (!configured) {
+    app.innerHTML = emptyCatalog("Pesanan belum tersedia.");
+    return;
+  }
+  if (!requireLogin()) return;
+  app.innerHTML = `<section class="state-card"><h1>Memuat pesanan…</h1></section>`;
+  const { data: item, error } = await supabase
+    .from("listings")
+    .select("*, seller:profiles!listings_seller_id_fkey(display_name,city)")
+    .eq("id", listingId)
+    .maybeSingle();
+  if (error || !item) {
+    app.innerHTML = `<section class="state-card"><h1>Barang tidak ditemukan</h1>
+      <a class="btn" href="#/katalog">Kembali ke katalog</a></section>`;
+    return;
+  }
+  if (item.seller_id === session.user.id) {
+    app.innerHTML = `<section class="state-card"><h1>Ini barangmu sendiri</h1>
+      <a class="btn" href="#/dashboard">Dashboard Saya</a></section>`;
+    return;
+  }
+  const methods = item.shipping_methods?.length ? item.shipping_methods : SHIPPING_METHODS;
+  const payer = item.shipping_payer || "buyer";
+  const totals = orderTotals(item.price, 0, item.packaging_fee || 0);
+
+  app.innerHTML = `
+    <section class="panel form-wrap">
+      <h1>Pesanan &amp; Pengiriman</h1>
+      <p class="muted"><strong>${esc(item.title)}</strong> · ${rupiah(item.price)}<br>
+      Dikirim dari ${esc(shippingOriginText(item))} ke alamatmu.
+      Pengemasan: ${esc(item.packaging_description || "belum dijelaskan penjual")}.
+      ${esc(SHIPPING_PAYERS[payer] || "")}.</p>
+      <div class="notice warn"><strong>Pembayaran resmi belum terhubung dan belum ada hitung ongkir otomatis.</strong>
+      Isi ongkir hasil kesepakatan/cek manual ke kurir. Aplikasi hanya mencatat pesanan dan rincian manual.</div>
+      <form id="checkout-form" novalidate style="margin-top:16px">
+        <div class="two-col">
+          <div class="field"><label>Nama penerima *</label>
+            <input name="recipient_name" required autocomplete="name"></div>
+          <div class="field"><label>Nomor HP penerima *</label>
+            <input name="recipient_phone" required inputmode="tel" autocomplete="tel" placeholder="08…"></div>
+        </div>
+        <div class="field"><label>Alamat tujuan lengkap *</label>
+          <textarea name="destination_address" required
+            placeholder="Jalan, nomor rumah, RT/RW, kelurahan"></textarea>
+          <small>Alamat ini hanya dilihat kamu, penjual barang ini, dan admin.</small></div>
+        <div class="two-col">
+          <div class="field"><label>Kota/kabupaten tujuan *</label>
+            <input name="destination_city" required></div>
+          <div class="field"><label>Kecamatan tujuan *</label>
+            <input name="destination_district" required></div>
+        </div>
+        <div class="two-col">
+          <div class="field"><label>Kode pos</label>
+            <input name="postal_code" inputmode="numeric" autocomplete="postal-code"></div>
+          <div class="field"><label>Metode pengiriman *</label>
+            <select name="shipping_method" required>
+              ${methods.map((name) => `<option>${esc(name)}</option>`).join("")}
+            </select></div>
+        </div>
+        <div class="field"><label>Catatan untuk penjual</label>
+          <textarea name="delivery_note" placeholder="Contoh: titip di satpam bila tidak ada orang."></textarea></div>
+        <div class="field"><label>Ongkir (Rp) ${payer === "seller" ? "— gratis dari penjual" : "*"}</label>
+          <input id="shipping-amount" name="shipping_amount" type="number" min="0" step="1" inputmode="numeric"
+            value="0" ${payer === "seller" ? "disabled" : ""}>
+          <small>${payer === "seller"
+            ? "Penjual menanggung ongkir, jadi ongkir tercatat Rp0."
+            : "Isi ongkir manual yang sudah disepakati/dicek. Bila belum tahu, sepakati dulu lewat chat."}</small></div>
+        <div class="simulation" aria-live="polite">
+          <strong>Rincian pesanan manual</strong>
+          <dl>
+            <dt>Harga barang</dt><dd>${rupiah(totals.itemPrice)}</dd>
+            <dt>Ongkir</dt><dd id="co-shipping">${rupiah(totals.shipping)}</dd>
+            <dt>Biaya pengemasan</dt><dd>${rupiah(totals.packaging)}</dd>
+            <dt>Total dibayar pembeli</dt><dd id="co-total">${rupiah(totals.total)}</dd>
+            <dt>Komisi pemilik 10% (dari harga barang)</dt><dd>${rupiah(totals.commission)}</dd>
+            <dt>Penjual menerima 90% harga barang</dt><dd>${rupiah(totals.sellerAmount)}</dd>
+          </dl>
+          <small>Ongkir dan biaya pengemasan tidak kena komisi.</small>
+        </div>
+        <div id="checkout-errors" class="notice warn" hidden></div>
+        <div class="actions">
+          <button class="btn orange" type="submit">Buat Pesanan Manual</button>
+          <a class="btn ghost" href="#/barang/${esc(item.id)}">Batal</a>
+        </div>
+      </form>
+    </section>`;
+
+  const shippingInput = document.querySelector("#shipping-amount");
+  shippingInput?.addEventListener("input", () => {
+    const next = orderTotals(item.price, shippingInput.value, item.packaging_fee || 0);
+    document.querySelector("#co-shipping").textContent = rupiah(next.shipping);
+    document.querySelector("#co-total").textContent = rupiah(next.total);
+  });
+
+  document.querySelector("#checkout-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const payload = {
+      listing_id: item.id,
+      buyer_id: session.user.id,
+      recipient_name: String(data.get("recipient_name") || "").trim(),
+      recipient_phone: String(data.get("recipient_phone") || "").trim(),
+      destination_address: String(data.get("destination_address") || "").trim(),
+      destination_city: String(data.get("destination_city") || "").trim(),
+      destination_district: String(data.get("destination_district") || "").trim(),
+      postal_code: String(data.get("postal_code") || "").trim(),
+      delivery_note: String(data.get("delivery_note") || "").trim(),
+      shipping_method: String(data.get("shipping_method") || ""),
+      shipping_amount: payer === "seller"
+        ? 0
+        : Math.max(0, Math.round(Number(data.get("shipping_amount")) || 0)),
+    };
+    const errors = [];
+    if (payload.recipient_name.length < 2) errors.push("Isi nama penerima.");
+    if (payload.recipient_phone.replace(/\D/g, "").length < 9) errors.push("Isi nomor HP penerima yang benar.");
+    if (payload.destination_address.length < 10) errors.push("Alamat tujuan harus lengkap.");
+    if (!payload.destination_city) errors.push("Isi kota/kabupaten tujuan.");
+    if (!payload.destination_district) errors.push("Isi kecamatan tujuan.");
+    if (!payload.shipping_method) errors.push("Pilih metode pengiriman.");
+    const errorBox = document.querySelector("#checkout-errors");
+    if (errors.length) {
+      errorBox.hidden = false;
+      errorBox.innerHTML = `<strong>Periksa lagi:</strong><br>${errors.map(esc).join("<br>")}`;
+      return;
+    }
+    const submit = form.querySelector("[type=submit]");
+    submit.disabled = true;
+    submit.textContent = "Menyimpan pesanan…";
+    let { error: orderError } = await supabase.from("orders").insert(payload);
+    if (orderError && isMissingShippingColumn(orderError)) {
+      const fallback = await supabase.from("orders").insert({
+        listing_id: item.id,
+        buyer_id: session.user.id,
+      });
+      orderError = fallback.error;
+      if (!orderError) {
+        toast("Pesanan tercatat, tetapi alamat pengiriman belum tersimpan: migration pengiriman belum dijalankan di Supabase.");
+        go("/pesanan");
+        return;
+      }
+    }
+    if (orderError) {
+      toast(orderError.message);
+      submit.disabled = false;
+      submit.textContent = "Buat Pesanan Manual";
+    } else {
+      toast("Pesanan manual tercatat. Lanjutkan kesepakatan pembayaran lewat chat.");
+      go("/pesanan");
     }
   });
 }
@@ -1066,15 +1384,54 @@ async function renderOrders() {
               <dt>Komisi pemilik 10%</dt><dd>${rupiah(order.commission_amount)}</dd>
               <dt>Penjual menerima 90%</dt><dd>${rupiah(order.seller_amount)}</dd>
               <dt>Ongkir</dt><dd>${rupiah(order.shipping_amount)} (tidak dipotong)</dd>
+              <dt>Biaya pengemasan</dt><dd>${rupiah(order.packaging_fee || 0)}</dd>
+              <dt>Total pesanan</dt><dd><strong>${rupiah(order.total_amount || orderTotals(order.item_price, order.shipping_amount, order.packaging_fee || 0).total)}</strong></dd>
               <dt>Status</dt><dd>${esc(order.status)} · ${esc(order.payment_status)} · payout ${esc(order.payout_status)}</dd>
+              <dt>Pengiriman</dt><dd>${esc(SHIPPING_STATUSES[order.shipping_status] || "Menunggu dikemas")}${order.shipping_method ? ` · ${esc(order.shipping_method)}` : ""}${order.tracking_number ? ` · resi ${esc(order.tracking_number)}` : ""}</dd>
             </dl>
+            ${order.recipient_name ? `
+            <div class="notice" style="margin:10px 0">
+              <strong>Dikirim ke:</strong> ${esc(order.recipient_name)} (${esc(order.recipient_phone)})<br>
+              ${esc(order.destination_address)}, ${esc(order.destination_district)}, ${esc(order.destination_city)}${order.postal_code ? ` ${esc(order.postal_code)}` : ""}
+              ${order.delivery_note ? `<br>Catatan: ${esc(order.delivery_note)}` : ""}
+            </div>` : `
+            <div class="notice warn" style="margin:10px 0">Alamat tujuan belum diisi pembeli.</div>`}
+            ${isBuyer && !order.recipient_name ? `
+            <form class="address-form" data-address-form="${esc(order.id)}">
+              <div class="two-col">
+                <div class="field"><label>Nama penerima *</label><input name="recipient_name" required></div>
+                <div class="field"><label>Nomor HP *</label><input name="recipient_phone" required inputmode="tel"></div>
+              </div>
+              <div class="field"><label>Alamat tujuan lengkap *</label>
+                <textarea name="destination_address" required></textarea></div>
+              <div class="two-col">
+                <div class="field"><label>Kota/kabupaten *</label><input name="destination_city" required></div>
+                <div class="field"><label>Kecamatan *</label><input name="destination_district" required></div>
+              </div>
+              <div class="two-col">
+                <div class="field"><label>Kode pos</label><input name="postal_code" inputmode="numeric"></div>
+                <div class="field"><label>Metode pengiriman</label>
+                  <select name="shipping_method">${SHIPPING_METHODS.map((n) => `<option>${esc(n)}</option>`).join("")}</select></div>
+              </div>
+              <button class="btn small" type="submit">Simpan Alamat Tujuan</button>
+            </form>` : ""}
+            ${isSeller && !["cancelled", "refunded"].includes(order.payment_status) ? `
+            <form class="inline-form" data-shipping-form="${esc(order.id)}">
+              <input name="tracking_number" placeholder="Nomor resi (bila sudah ada)"
+                value="${esc(order.tracking_number || "")}">
+              <select name="shipping_status" aria-label="Status pengiriman">
+                ${Object.entries(SHIPPING_STATUSES).filter(([k]) => k !== "diterima").map(([k, label]) =>
+                  `<option value="${k}" ${(order.shipping_status || "menunggu_dikemas") === k ? "selected" : ""}>${esc(label)}</option>`).join("")}
+              </select>
+              <button class="btn small" type="submit">Simpan Pengiriman</button>
+            </form>` : ""}
           </div>
           <div class="actions" style="margin:0">
             ${isSeller && order.payment_status === "manual_pending" ? `
               <button class="btn small" data-confirm-order="${esc(order.id)}" type="button">Konfirmasi Dibayar Manual</button>` : ""}
             ${(isBuyer || isSeller) && !["cancelled", "refunded"].includes(order.payment_status) ? `
               <button class="btn small ghost" data-cancel-order="${esc(order.id)}" type="button">Batalkan</button>` : ""}
-            ${isBuyer && order.payment_status === "manual_confirmed" && order.status !== "selesai" ? `
+            ${isBuyer && order.shipping_status === "dikirim" ? `
               <button class="btn small" data-complete-order="${esc(order.id)}" type="button">Barang Diterima</button>` : ""}
           </div>
         </article>`;
@@ -1110,7 +1467,45 @@ async function renderOrders() {
   });
   document.querySelectorAll("[data-complete-order]").forEach((button) => {
     button.addEventListener("click", () =>
-      updateOrder(button.dataset.completeOrder, { status: "selesai" }));
+      updateOrder(button.dataset.completeOrder, {
+        status: "selesai",
+        shipping_status: "diterima",
+      }));
+  });
+  document.querySelectorAll("[data-address-form]").forEach((form) => {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(form);
+      const patch = {
+        recipient_name: String(data.get("recipient_name") || "").trim(),
+        recipient_phone: String(data.get("recipient_phone") || "").trim(),
+        destination_address: String(data.get("destination_address") || "").trim(),
+        destination_city: String(data.get("destination_city") || "").trim(),
+        destination_district: String(data.get("destination_district") || "").trim(),
+        postal_code: String(data.get("postal_code") || "").trim(),
+        shipping_method: String(data.get("shipping_method") || ""),
+      };
+      if (patch.recipient_name.length < 2
+          || patch.recipient_phone.replace(/\D/g, "").length < 9
+          || patch.destination_address.length < 10
+          || !patch.destination_city || !patch.destination_district) {
+        toast("Lengkapi nama, nomor HP, alamat, kota, dan kecamatan tujuan.");
+        return;
+      }
+      updateOrder(form.dataset.addressForm, patch);
+    });
+  });
+  document.querySelectorAll("[data-shipping-form]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const data = new FormData(form);
+      const shippingStatus = String(data.get("shipping_status") || "menunggu_dikemas");
+      updateOrder(form.dataset.shippingForm, {
+        shipping_status: shippingStatus,
+        tracking_number: String(data.get("tracking_number") || "").trim(),
+        ...(shippingStatus === "dikirim" ? { status: "dikirim" } : {}),
+      });
+    });
   });
 }
 
@@ -1214,6 +1609,7 @@ async function render() {
     else if (page === "favorit") await renderFavorites();
     else if (page === "profil") await renderProfile();
     else if (page === "chat") await renderChat(id);
+    else if (page === "pesan" && id) await renderCheckout(id);
     else if (page === "pesanan") await renderOrders();
     else if (page === "admin") await renderAdmin();
     else {
