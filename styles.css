@@ -18,6 +18,7 @@ button{cursor:pointer}
 .topnav{display:flex;gap:4px;align-items:center}
 .topnav a{padding:9px 11px;border-radius:999px;font-weight:650;color:#33463a}
 .topnav a:hover{background:var(--emerald-soft)}
+[hidden]{display:none!important}
 .connection-banner{display:flex;gap:8px;flex-wrap:wrap;margin:14px clamp(14px,4vw,44px) 0;padding:13px 16px;border:1px solid #fed7aa;background:var(--orange-soft);border-radius:16px;color:#7c2d12}
 main{width:min(1180px,100%);margin:0 auto;padding:22px clamp(14px,4vw,44px) 44px}
 .hero{display:grid;grid-template-columns:1.25fr .75fr;gap:28px;align-items:center;background:linear-gradient(135deg,#064e3b,#047857 58%,#10b981);color:#fff;border-radius:30px;padding:clamp(24px,5vw,54px);box-shadow:var(--shadow);overflow:hidden}

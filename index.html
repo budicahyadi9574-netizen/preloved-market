@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.svg">
   <title>PRELOVED MARKET — Barang Tak Terpakai, Jadi Rezeki!</title>
   <link rel="icon" href="logo.svg?v=original-20261217" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=bannerfix-20261217-1605">
+  <link rel="stylesheet" href="styles.css?v=inlineconfig-20261217">
 </head>
 <body>
   <header class="topbar">
@@ -30,11 +30,6 @@
       <a href="#/akun" id="nav-account">Masuk</a>
     </nav>
   </header>
-
-  <div id="connection-banner" class="connection-banner" hidden>
-    <strong>Koneksi ke server belum siap.</strong>
-    <span>Muat ulang halaman beberapa saat lagi.</span>
-  </div>
 
   <main id="app" tabindex="-1" aria-live="polite">
     <section class="state-card"><h1>Memuat PRELOVED MARKET…</h1></section>
@@ -57,17 +52,16 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="config.js?v=bannerfix-20261217-1605"></script>
   <script>
-    // Sembunyikan banner sebelum aplikasi dimuat bila koneksi sudah terisi,
-    // supaya tidak muncul kedip/banner sisa cache.
-    (function () {
-      var c = window.PRELOVED_CONFIG || {};
-      var ready = Boolean(c.supabaseUrl && c.supabaseUrl.trim()
-        && c.supabasePublishableKey && c.supabasePublishableKey.trim());
-      document.querySelector("#connection-banner").hidden = ready;
-    })();
+    // Konfigurasi PUBLIK ditanam langsung agar aplikasi tidak bergantung
+    // pada config.js yang bisa basi di cache HP. Publishable key memang
+    // publik; keamanan data dijaga Row Level Security. Jangan taruh
+    // service-role/secret key atau kata sandi di sini.
+    window.PRELOVED_CONFIG = {
+      supabaseUrl: "https://rffaldksdjaytemvmlnu.supabase.co",
+      supabasePublishableKey: "sb_publishable_rNGeKPSP-IUyGD8u3cBxJQ_JqiDzC96",
+    };
   </script>
-  <script type="module" src="app.js?v=bannerfix-20261217-1605"></script>
+  <script type="module" src="app.js?v=inlineconfig-20261217"></script>
 </body>
 </html>

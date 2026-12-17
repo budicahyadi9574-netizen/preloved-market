@@ -65,11 +65,19 @@ let blockedUsers = new Set();
 let blocksReady = false;
 
 const app = document.querySelector("#app");
-const banner = document.querySelector("#connection-banner");
 const toastEl = document.querySelector("#toast");
-// Banner hanya untuk config yang benar-benar kosong; sembunyikan sebelum
-// render apa pun bila koneksi sudah terisi.
-banner.hidden = configured;
+// Banner koneksi TIDAK ada di HTML statis. Banner hanya dibuat JS bila
+// config benar-benar kosong atau inisialisasi gagal. (Dulu banner statis
+// selalu tampil karena CSS display:flex menimpa atribut hidden.)
+function showConnectionBanner() {
+  if (document.querySelector("#connection-banner")) return;
+  const banner = document.createElement("div");
+  banner.id = "connection-banner";
+  banner.className = "connection-banner";
+  banner.innerHTML = "<strong>Koneksi ke server belum siap.</strong><span>Muat ulang halaman beberapa saat lagi.</span>";
+  app.before(banner);
+}
+if (!configured) showConnectionBanner();
 
 export function commissionFor(price) {
   const itemPrice = Math.max(0, Math.round(Number(price) || 0));
@@ -2644,7 +2652,6 @@ window.addEventListener("hashchange", render);
 initSupabase()
   .catch((error) => {
     console.error(error);
-    banner.hidden = false;
-    banner.innerHTML = `<strong>Koneksi ke server belum siap.</strong><span>Muat ulang halaman beberapa saat lagi.</span>`;
+    showConnectionBanner();
   })
   .finally(render);

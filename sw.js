@@ -3,7 +3,7 @@
 // network-first agar versi lama tidak terjebak; hanya aset statis aman
 // (ikon, logo) yang cache-first.
 
-const CACHE = "preloved-static-v2-bannerfix-20261217-1605";
+const CACHE = "preloved-static-v3-inlineconfig-20261217";
 const PRECACHE = [
   "./",
   "./index.html",
